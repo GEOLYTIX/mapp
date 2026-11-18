@@ -34,6 +34,14 @@
         "© OpenStreetMap": "http://www.openstreetmap.org/copyright"
       }
     },
+    "osm": {
+      "name": "OpenStreetMap",
+      "format": "tiles",
+      "URI": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+      "attribution": {
+        "© OpenStreetMap": "https://www.openstreetmap.org/copyright"
+      }
+    },
     "uk_grocery_table": {
       "template": "SELECT id as id, store_name, retailer, fascia, size_sqft FROM ${table} WHERE true ${viewport} ${filter} limit 99;",
       "dbs": "MAPP"
@@ -172,6 +180,9 @@
         "mapbox_base": {
           "template": "mapbox_base",
           "display": true
+        },
+        "OSM": {
+          "template": "osm"
         },
         "mapbox_label": {
           "template": "mapbox_label",
@@ -2424,6 +2435,9 @@
           "template": "mapbox_base",
           "display": true
         },
+        "OSM": {
+          "template": "osm"
+        },
         "mapbox_label": {
           "template": "mapbox_label",
           "display": true
@@ -2650,6 +2664,9 @@
         "mapbox_base": {
           "template": "mapbox_base",
           "display": true
+        },
+        "OSM": {
+          "template": "osm"
         },
         "mapbox_label": {
           "template": "mapbox_label",
@@ -3123,6 +3140,9 @@
         "mapbox_base": {
           "template": "mapbox_base",
           "display": true
+        },
+        "OSM": {
+          "template": "osm"
         },
         "mapbox_label": {
           "template": "mapbox_label",
