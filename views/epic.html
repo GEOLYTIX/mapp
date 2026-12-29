@@ -72,77 +72,28 @@
 
     let current = null;
 
+    // The map is animated to the view of the story in focus.
     const myepic = [
-      "https://geolytix.github.io/public/epic/dennis.md",
-      "https://geolytix.github.io/public/epic/london.md",
-      "https://geolytix.github.io/public/epic/mexico.md",
-      "https://geolytix.github.io/public/epic/buenos_aires.md"
+      {
+        url: "https://geolytix.github.io/public/epic/dennis.md",
+        view: { center: [0, 0], zoom: 2, duration: 1000 }
+      },
+      {
+        url: "https://geolytix.github.io/public/epic/london.md",
+        view: { center: [-0.2416802, 51.5287718], zoom: 10, duration: 3000 }
+      },
+      {
+        url: "https://geolytix.github.io/public/epic/mexico.md",
+        view: { center: [-99.4238064, 19.390519], zoom: 10, duration: 3000 }
+      },
+      {
+        url: "https://geolytix.github.io/public/epic/buenos_aires.md",
+        view: { center: [-58.5033379, -34.6156625], zoom: 10, duration: 3000 }
+      }
     ];
 
-    const SAFE_URL_RE = /^(https?:|mailto:|\/|#)/i;
-
-    function sanitizeNode(root) {
-      root.querySelectorAll("script, iframe, object, embed, style, link").forEach((el) => el.remove());
-      root.querySelectorAll("*").forEach((el) => {
-        for (const attr of Array.from(el.attributes)) {
-          const name = attr.name.toLowerCase();
-          if (name.startsWith("on") || name === "srcdoc") {
-            el.removeAttribute(attr.name);
-          } else if ((name === "href" || name === "src") && !SAFE_URL_RE.test(attr.value.trim())) {
-            el.removeAttribute(attr.name);
-          }
-        }
-      });
-    }
-
-    function extractAction(markdown) {
-      let action = null;
-      const cleaned = markdown.replace(/<!--\s*epic-action:\s*(\{[\s\S]*?\})\s*-->/g, (_, rawJson) => {
-        try {
-          action = JSON.parse(rawJson);
-        } catch {
-          action = null;
-        }
-        return "";
-      });
-      return { cleaned, action };
-    }
-
-    function runStoryAction(action) {
-      if (!action || typeof action !== "object") return;
-      const type = action.type || "animate";
-      if (type !== "animate" && type !== "setView") return;
-
-      const view = map.getView();
-      const options = {};
-
-      if (Array.isArray(action.center) && action.center.length === 2) {
-        const lng = Number(action.center[0]);
-        const lat = Number(action.center[1]);
-        if (Number.isFinite(lng) && Number.isFinite(lat) && lng >= -180 && lng <= 180 && lat >= -90 && lat <= 90) {
-          options.center = ol.proj.fromLonLat([lng, lat]);
-        }
-      }
-
-      if (action.zoom !== undefined) {
-        const zoom = Number(action.zoom);
-        if (Number.isFinite(zoom) && zoom >= 0 && zoom <= 24) {
-          options.zoom = zoom;
-        }
-      }
-
-      if (!options.center && options.zoom === undefined) return;
-
-      if (type === "animate" && typeof view.animate === "function") {
-        view.animate(options);
-      } else {
-        if (options.center) view.setCenter(options.center);
-        if (options.zoom !== undefined) view.setZoom(options.zoom);
-      }
-    }
-
     const ratios = new Map();
-    const actions = new Map();
+    const views = new Map();
     const epic = [];
 
     const observer = new IntersectionObserver(
@@ -165,32 +116,34 @@
         if (!bestStanza || bestStanza === current) return;
 
         current = bestStanza;
-        runStoryAction(actions.get(bestStanza));
+
+        const { center, ...options } = views.get(bestStanza);
+
+        map.getView().animate({
+          center: ol.proj.fromLonLat(center),
+          ...options
+        });
       }, {
         threshold: [0, 0.25, 0.5, 0.7, 1.0]
       }
     );
 
     (async () => {
-      for (let index = 0; index < myepic.length; index++) {
-        const item = myepic[index];
-        const url = typeof item === "string" ? item : item.url;
+      for (const { url, view } of myepic) {
         const response = await fetch(url);
         if (!response.ok) continue;
 
-        const content = await response.text();
-        const { cleaned, action } = extractAction(content);
+        // The stories contain scripts which must neither be executed nor shown.
+        const content = (await response.text()).replace(/<script[\s\S]*?<\/script>/gi, "");
 
         const stanza = document
           .getElementById("epic")
           .appendChild(document.createElement("div"));
 
-        stanza.innerHTML = md.render(cleaned);
-        sanitizeNode(stanza);
+        // HTML in markdown is escaped by the html:false option.
+        stanza.innerHTML = md.render(content);
 
-        const chapterAction = typeof item === "object" && item.action ? item.action : action;
-        if (chapterAction) actions.set(stanza, chapterAction);
-
+        views.set(stanza, view);
         epic.push(stanza);
       }
 

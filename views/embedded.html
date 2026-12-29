@@ -243,6 +243,8 @@
       `${host}/api/workspace/locale?locale=${document.head.dataset.locale || mapp.hooks.current.locale || locales[0].key}&layers=true`
     );
 
+    if (!locale || locale instanceof Error) return alert("Unable to load locale");
+
     locale.syncPlugins ??= ['zoomBtn'];
 
     // Create mapview
@@ -266,7 +268,7 @@
       }
     });
 
-    if (!locale.layers?.length && !(locale instanceof Error)) {
+    if (!locale.layers?.length) {
       mapp.ui.elements.dialog({
         css_style:
           'padding: 1em; border-color: #000; z-index:9999; max-width: 50%;',
@@ -301,14 +303,18 @@
       if (typeof _hook !== "string" || !_hook.includes("!")) return;
 
       // Split location hook into layer key and id.
-      const [rawLayer, id] = _hook.split("!");
+      const separator = _hook.indexOf("!");
+      const rawLayer = _hook.slice(0, separator);
+      const id = _hook.slice(separator + 1);
       if (!rawLayer || !id) return;
 
-      let layerKey;
-      try {
-        layerKey = decodeURIComponent(rawLayer);
-      } catch {
-        layerKey = rawLayer;
+      let layerKey = rawLayer;
+      if (!mapview.layers?.[layerKey]) {
+        try {
+          layerKey = decodeURIComponent(rawLayer);
+        } catch {
+          // The key is not encoded.
+        }
       }
 
       const layer = mapview.layers?.[layerKey];

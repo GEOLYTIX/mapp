@@ -192,14 +192,18 @@
     (mapp.hooks.current.locations || []).forEach((_hook) => {
       if (typeof _hook !== "string" || !_hook.includes("!")) return;
 
-      const [rawLayer, id] = _hook.split("!");
+      const separator = _hook.indexOf("!");
+      const rawLayer = _hook.slice(0, separator);
+      const id = _hook.slice(separator + 1);
       if (!rawLayer || !id) return;
 
-      let layerKey;
-      try {
-        layerKey = decodeURIComponent(rawLayer);
-      } catch {
-        layerKey = rawLayer;
+      let layerKey = rawLayer;
+      if (!mapview.layers?.[layerKey]) {
+        try {
+          layerKey = decodeURIComponent(rawLayer);
+        } catch {
+          // The key is not encoded.
+        }
       }
 
       const layer = mapview.layers?.[layerKey];

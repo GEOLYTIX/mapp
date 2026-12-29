@@ -69,8 +69,8 @@ function init(_xyz) {
               let _info = new ol.Overlay({
                 element: container,
                 position: infoPosition,
-                positioning: 'center-center',
-                offset: [0, 0]
+                positioning: 'bottom-center',
+                offset: [0, -20]
               });
 
               _xyz.map.addOverlay(_info);

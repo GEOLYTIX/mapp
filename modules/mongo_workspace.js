@@ -1,7 +1,7 @@
 const { MongoClient } = require('mongodb');
 
 const ALLOWED_COMMANDS = new Set(['findOne', 'find', 'countDocuments', 'distinct']);
-const DEFAULT_MAX_DOCS = 1000;
+const MAX_DOCS = 1000;
 
 module.exports = async req => {
 
@@ -31,9 +31,9 @@ module.exports = async req => {
     const response = await collection[cmd](params.query, params.options, params.lang);
 
     if (response && typeof response.toArray === 'function') {
-      if (typeof response.limit === 'function' && !params.options?.limit) {
-        response.limit(DEFAULT_MAX_DOCS);
-      }
+      // A limit of 0 is unlimited, and a negative limit is a single batch.
+      const limit = Math.abs(Number(params.options?.limit)) || MAX_DOCS;
+      response.limit(Math.min(limit, MAX_DOCS));
       return await response.toArray();
     }
 

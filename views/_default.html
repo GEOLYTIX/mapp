@@ -220,8 +220,10 @@
     }
 
     // Assign storedUser into mapp.user to overwrite custom user properties.
+    // The account properties must always come from the host.
     if (storedUser?.email) {
-      mapp.user = { ...mapp.user, ...storedUser };
+      const { admin, roles, blocked, ...preferences } = storedUser;
+      mapp.user = { ...mapp.user, ...preferences };
     }
 
     // Language as URL parameter will override user language.
@@ -266,6 +268,9 @@
 
     const tabview = document.getElementById('Tabview');
 
+    // Assigned once Openlayers is available.
+    let mapview;
+
     mapp.ui.Tabview({
       node: tabview,
       id: 'tabview',
@@ -280,7 +285,7 @@
         // Hide tabview if tab had no siblings.
         tabview.classList.add('desktop-display-none');
         document.body.style.gridTemplateRows = 'auto 0 0';
-        mapview.Map.getTargetElement().style.marginTop = 0;
+        if (mapview) mapview.Map.getTargetElement().style.marginTop = 0;
       },
     });
 
@@ -363,7 +368,7 @@
     if (locales.length > 1) {
       const localesDropdown = mapp.ui.elements.dropdown({
         data_id: 'locales-dropdown',
-        placeholder: locale.name || locale.key,
+        placeholder: locale instanceof Error ? '' : locale.name || locale.key,
         entries: locales.map((locale) => ({
           title: locale.name || locale.key,
           key: locale.key,
@@ -409,7 +414,7 @@
     })
 
     // Create mapview
-    const mapview = await mapp.Mapview({
+    mapview = await mapp.Mapview({
       host: mapp.host,
       target: OL,
       locale: locale,
@@ -496,14 +501,18 @@
       if (typeof _hook !== 'string' || !_hook.includes('!')) return;
 
       // Split location hook into layer key and id.
-      const [rawLayer, id] = _hook.split('!');
+      const separator = _hook.indexOf('!');
+      const rawLayer = _hook.slice(0, separator);
+      const id = _hook.slice(separator + 1);
       if (!rawLayer || !id) return;
 
-      let layerKey;
-      try {
-        layerKey = decodeURIComponent(rawLayer);
-      } catch {
-        layerKey = rawLayer;
+      let layerKey = rawLayer;
+      if (!mapview.layers?.[layerKey]) {
+        try {
+          layerKey = decodeURIComponent(rawLayer);
+        } catch {
+          // The key is not encoded.
+        }
       }
 
       const layer = mapview.layers?.[layerKey];

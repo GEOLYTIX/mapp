@@ -70,14 +70,14 @@ function init(_xyz) {
             const defaultAnchor = [-98.5795, 39.8283];
             const currentGeo = JSON.parse(current_location);
             const routeCoords = proj(currentGeo?.coordinates) ? currentGeo.coordinates : defaultAnchor;
-            const infoPosition = proj(routeCoords) || proj(defaultAnchor);
+            const infoPosition = proj(routeCoords);
 
             if (infoPosition) {
               let _info = new ol.Overlay({
                 element: container,
                 position: infoPosition,
-                positioning: 'center-center',
-                offset: [-20, 0]
+                positioning: 'bottom-center',
+                offset: [0, -20]
               });
 
               _xyz.map.addOverlay(_info);
