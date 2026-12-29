@@ -209,14 +209,21 @@
     });
 
     // Get user object stored in the userIndexedDB
-    const storedUser = await mapp.utils.userIndexedDB.get({
-      store: 'user',
-      name: mapp.user?.email || 'anonymous',
-    });
+    let storedUser;
+    try {
+      storedUser = await mapp.utils.userIndexedDB.get({
+        store: 'user',
+        name: mapp.user?.email || 'anonymous',
+      });
+    } catch (err) {
+      console.warn('Unable to read stored user preferences:', err);
+    }
 
     // Assign storedUser into mapp.user to overwrite custom user properties.
+    // The account properties must always come from the host.
     if (storedUser?.email) {
-      mapp.user = { ...mapp.user, ...storedUser };
+      const { admin, roles, blocked, ...preferences } = storedUser;
+      mapp.user = { ...mapp.user, ...preferences };
     }
 
     // Language as URL parameter will override user language.
@@ -228,7 +235,7 @@
     }
 
     if (!Object.hasOwn(mapp.dictionaries, mapp.language)) {
-      console.warn(`'${mapp.user.language}' mapp.language is not supported by mapp.dictionaries.`);
+      console.warn(`'${mapp.user?.language || mapp.language}' mapp.language is not supported by mapp.dictionaries.`);
     }
 
     // Restore scroll
@@ -261,6 +268,9 @@
 
     const tabview = document.getElementById('Tabview');
 
+    // Assigned once Openlayers is available.
+    let mapview;
+
     mapp.ui.Tabview({
       node: tabview,
       id: 'tabview',
@@ -275,7 +285,7 @@
         // Hide tabview if tab had no siblings.
         tabview.classList.add('desktop-display-none');
         document.body.style.gridTemplateRows = 'auto 0 0';
-        mapview.Map.getTargetElement().style.marginTop = 0;
+        if (mapview) mapview.Map.getTargetElement().style.marginTop = 0;
       },
     });
 
@@ -283,6 +293,13 @@
     let locales = await mapp.utils.xhr(
       `${mapp.host}/api/workspace/locales`,
     );
+
+    if (!Array.isArray(locales)) {
+      if (locales instanceof Error) {
+        console.warn('Unable to load locales list:', locales);
+      }
+      locales = [];
+    }
 
     // Assign locale from current [URL parameter] or as first key from locales array.
     let locale = mapp.hooks.current.locale || locales[0]?.key
@@ -314,27 +331,59 @@
     }
 
     // Check whether the locale supports a userLocale
-    if (mapp.hooks.current.userlocale) {
+    if (mapp.hooks.current.userlocale && !(locale instanceof Error)) {
       // Assign the userlocale value as name to check for a stored userlocale
       locale.name = mapp.hooks.current.userlocale;
 
       // Check whether a userLocale is stored for the current user|workspace
-       const userLocale = await mapp.utils.userLocale.get(locale);
+      try {
+        const userLocale = await mapp.utils.userLocale.get(locale);
 
-      if (userLocale) {
-        locale = userLocale;
+        if (userLocale) {
+          locale = userLocale;
+        }
+      } catch (err) {
+        console.warn('Unable to load stored userLocale:', err);
       }
     }
 
     const layersPanel = mapp.utils.html.node`<div id="layers" class="active">`
 
-    const localesInterface = await mapp.ui.elements.locales(locale, locales);
+    let localesInterface;
+    if (!(locale instanceof Error)) {
+      try {
+        localesInterface = await mapp.ui.elements.locales(locale, locales);
+      } catch (err) {
+        console.warn('Unable to build locales interface:', err);
+      }
+    }
 
-    if(localesInterface){
+    if (localesInterface) {
       layersPanel.append(localesInterface);
     }
 
-    if (!window.ol) await mapp.utils.olScript();
+    if (!window.ol?.proj?.fromLonLat) {
+      try {
+        await mapp.utils.olScript();
+      } catch (err) {
+        console.error('Unable to load OpenLayers:', err);
+      }
+    }
+
+    if (!window.ol?.proj?.fromLonLat) {
+      mapp.ui.elements.dialog({
+        css_style:
+          'padding: 1em; border-color: #000; z-index:9999; max-width: 50%;',
+        content: mapp.utils.html.node`<div>
+          <p>Unable to load OpenLayers map library.</p>
+          <button onclick=${() => window.location.reload()}>Retry</button>
+        </div>`,
+        target: document.body,
+        top: '40%',
+        left: '25%',
+        contained: true,
+      });
+    } else {
 
     locale.syncPlugins ??= ['zoomBtn', 'admin', 'login'];
 
@@ -346,7 +395,7 @@
     })
 
     // Create mapview
-    const mapview = await mapp.Mapview({
+    mapview = await mapp.Mapview({
       host: mapp.host,
       target: OL,
       locale: locale,
@@ -429,15 +478,39 @@
     mapview.interactions.highlight();
 
     // Select locations from hooks.
-    mapp.hooks.current.locations.forEach((_hook) => {
+    (mapp.hooks.current.locations || []).forEach((_hook) => {
+      if (typeof _hook !== 'string' || !_hook.includes('!')) return;
+
       // Split location hook into layer key and id.
-      const hook = _hook.split('!');
+      const separator = _hook.indexOf('!');
+      const rawLayer = _hook.slice(0, separator);
+      const id = _hook.slice(separator + 1);
+      if (!rawLayer || !id) return;
+
+      let layerKey = rawLayer;
+      if (!mapview.layers?.[layerKey]) {
+        try {
+          layerKey = decodeURIComponent(rawLayer);
+        } catch {
+          // The key is not encoded.
+        }
+      }
+
+      const layer = mapview.layers?.[layerKey];
+      if (!layer) {
+        console.warn(`Skipping location hook for unavailable layer: ${layerKey}`);
+        return;
+      }
 
       // Get the location.
       // Will be added to listview in location panel.
-      mapp.location.get({
-        layer: mapview.layers[decodeURIComponent(hook[0])],
-        id: hook[1],
+      Promise.resolve(
+        mapp.location.get({
+          layer,
+          id,
+        }),
+      ).catch((err) => {
+        console.warn(`Unable to load location ${_hook}:`, err);
       });
     });
 
@@ -448,6 +521,8 @@
         host: mapp.host,
         idle: mapview.locale.idle,
       });
+
+    }
   </script>
   </body>
 </html>

@@ -203,7 +203,7 @@
         // Half width snap.
         if (pageX > window.innerWidth / 2) pageX = window.innerWidth / 2;
 
-        document.body.style.gridTemplateColumns = `${pageX}px 10px 50px auto`;
+        document.body.style.gridTemplateColumns = `${pageX}px 10px auto`;
       },
     });
 
@@ -236,12 +236,14 @@
     // Get list of accessible locales from Workspace API.
     const locales = await mapp.utils.xhr(`${host}/api/workspace/locales`);
 
-    if (!locales.length) return alert("No accessible locales");
+    if (!Array.isArray(locales) || !locales.length) return alert("No accessible locales");
 
     // Get locale with list of layers from Workspace API.
     const locale = await mapp.utils.xhr(
       `${host}/api/workspace/locale?locale=${document.head.dataset.locale || mapp.hooks.current.locale || locales[0].key}&layers=true`
     );
+
+    if (!locale || locale instanceof Error) return alert("Unable to load locale");
 
     locale.syncPlugins ??= ['zoomBtn'];
 
@@ -251,6 +253,7 @@
       target: OL,
       locale: locale,
       scrollWheelZoom: true,
+      mapButton: btnColumn,
       scalebar: 'metric', //'imperial'
       attribution: {
         target: document.getElementById('Map'),
@@ -265,7 +268,7 @@
       }
     });
 
-    if (!locale.layers?.length && !(locale instanceof Error)) {
+    if (!locale.layers?.length) {
       mapp.ui.elements.dialog({
         css_style:
           'padding: 1em; border-color: #000; z-index:9999; max-width: 50%;',
@@ -296,16 +299,36 @@
     mapview.interactions.highlight();
 
     // Select locations from hooks.
-    mapp.hooks.current.locations.forEach((_hook) => {
+    (mapp.hooks.current.locations || []).forEach((_hook) => {
+      if (typeof _hook !== "string" || !_hook.includes("!")) return;
 
       // Split location hook into layer key and id.
-      const hook = _hook.split("!");
+      const separator = _hook.indexOf("!");
+      const rawLayer = _hook.slice(0, separator);
+      const id = _hook.slice(separator + 1);
+      if (!rawLayer || !id) return;
+
+      let layerKey = rawLayer;
+      if (!mapview.layers?.[layerKey]) {
+        try {
+          layerKey = decodeURIComponent(rawLayer);
+        } catch {
+          // The key is not encoded.
+        }
+      }
+
+      const layer = mapview.layers?.[layerKey];
+      if (!layer) return;
 
       // Get the location.
       // Will be added to listview in location panel.
-      mapp.location.get({
-        layer: mapview.layers[decodeURIComponent(hook[0])],
-        id: hook[1],
+      Promise.resolve(
+        mapp.location.get({
+          layer,
+          id,
+        }),
+      ).catch((err) => {
+        console.warn(`Unable to load location ${_hook}:`, err);
       });
     });
 

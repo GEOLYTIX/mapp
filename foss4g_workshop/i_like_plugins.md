@@ -24,18 +24,50 @@ mapp.ui.locations.entries.i_like = i_like
 
 function i_like(entry) {
 
-  return mapp.utils.html.node`
-  <div>Likes: ${entry.value}</div>
-  <button 
-    style="height: 100px;" onclick=${update_field}>
-    <embed 
-      style="height: 100%; pointer-events: none;"
-      src="https://geolytix.github.io/mapp/foss4g_workshop/thumb-up.svg" />`
+  const countNode = mapp.utils.html.node`<div>Likes: ${entry.value ?? 0}</div>`
+  const button = mapp.utils.html.node`
+    <button style="height: 100px;" onclick=${like}>
+      <embed
+        style="height: 100%; pointer-events: none;"
+        src="https://geolytix.github.io/mapp/foss4g_workshop/thumb-up.svg" />
+    </button>`
 
-  function update_field() {
+  return mapp.utils.html.node`<div>${countNode}${button}</div>`
 
-    entry.newValue = entry.value+1
-    entry.location.update()
+  async function like() {
+
+    // Update the location field if no increment query is configured.
+    if (!entry.increment_query) {
+      entry.newValue = (entry.value || 0) + 1
+      entry.location.update()
+      return
+    }
+
+    button.disabled = true
+
+    const params = mapp.utils.queryParams({
+      location: entry.location,
+      query: entry.increment_query,
+      queryparams: { id: true, table: true, qID: true }
+    })
+
+    const response = await mapp.utils.xhr(
+      `${entry.location.layer.mapview.host}/api/query?${mapp.utils.paramString(params)}`
+    )
+
+    button.disabled = false
+
+    // The response may be a value, a row, or an array of rows.
+    const [row] = [response].flat()
+    const likes = Number.parseInt(row?.[entry.field] ?? row, 10)
+
+    if (Number.isNaN(likes)) {
+      console.error('Failed to increment likes:', response)
+      return
+    }
+
+    entry.value = likes
+    countNode.textContent = `Likes: ${likes}`
   }
 }
 ```
@@ -55,14 +87,26 @@ A fields must be added to the locations table to store the likes count.
 ALTER TABLE locations ADD COLUMN likes integer default 0;
 ```
 
-We can now add the entry for the plugin to the locations infoj entries.
+We can now add the entry for the plugin and its atomic increment query template to the locations infoj entries.
 
 ```json
 {
   "type": "i_like",
-  "field": "likes"
+  "field": "likes",
+  "increment_query": "increment_likes"
 }
 ```
+
+The query template must be added to the templates of the workspace. The database will increment the count, so likes from different users at the same time are not lost.
+
+```json
+"increment_likes": {
+  "template": "UPDATE ${table} SET likes = COALESCE(likes, 0) + 1 WHERE ${qID} = %{id} RETURNING likes;",
+  "value_only": true
+}
+```
+
+The plugin will update the likes field of the location if the entry has no `increment_query`.
 
 The like button should now be available in the locations view.
 

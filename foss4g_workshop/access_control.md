@@ -35,7 +35,7 @@ We will there therefore verify, approve, and make us self an administrator throu
 
 Roles allow to restrict access to layer and locales. We add two role restrictions to the locations layer JSON in the workspace.
 
-We add the '*' role which means that any user can see the layer. We also add the "delete_location" role with an object value which will be merged into the layer JSON when the layer is requested from a user having the "delete_location" role. This role will prevent any user to delete any locations.
+We add the '*' role which means that any user can see the layer while keeping `"deleteLocation": false` by default. We also add the `"delete_location"` role with an object value that merges `"deleteLocation": true` into the layer JSON only when the layer is requested by a user with the `"delete_location"` role. Note that hiding the delete button in the layer JSON controls only the client UI; the XYZ host/API must also enforce the `"delete_location"` role server-side on delete requests.
 
 ```js
 "roles": {
@@ -49,7 +49,7 @@ If we access the admin panel through the link button in the default application 
 
 ![image](https://github.com/user-attachments/assets/b7716be6-f3ea-454d-9122-7f393bba53be)
 
-A new user cookie will be requested if we refresh the default view. With the "delete_locations" role we are now able to delete selected locations.
+A new user cookie will be requested if we refresh the default view. With the "delete_location" role we are now able to delete selected locations.
 
 ![image](https://github.com/user-attachments/assets/dff5c1a3-0c10-43af-a288-c9d5921b4fb8)
 
