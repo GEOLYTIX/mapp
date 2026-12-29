@@ -8,11 +8,14 @@
     },
     {
       "label": "Show Small Area Footfall",
-      "type": "mvt_clone",
+      "name": "Show Small Area Footfall",
+      "type": "layer",
       "group": "Small Area Footfall 2023",
       "zIndex": 98,
       "display": false,
       "layer": "uk_retail_places_footfall_at_hex",
+      "featureLookup": [],
+      "featureLookupId": "id",
       "query": "uk_retail_places_footfall_at_hex_rp_query",
       "template": {
         "key": "uk_retail_places_footfall_at_hex_rp_query",
@@ -89,7 +92,9 @@
     },
     {
       "label": "Mobility by Hour",
-      "target": "mobility-hour",
+      "type": "dataview",
+      "display": true,
+      "target": "location",
       "query": "uk_retail_places_mobility_hour_chart",
       "template": {
         "key": "uk_retail_places_mobility_hour_chart",
@@ -152,7 +157,9 @@
     },
     {
       "label": "Mobility by Day",
-      "target": "mobility-day",
+      "type": "dataview",
+      "display": true,
+      "target": "location",
       "query": "uk_retail_places_mobility_day_chart",
       "template": {
         "key": "uk_retail_places_mobility_day_chart",

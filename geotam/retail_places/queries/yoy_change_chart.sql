@@ -1,64 +1,85 @@
 WITH
-DATA_24MONTHS AS (
+TARGET_RP AS (
+    SELECT gor, type, json_array
+    FROM geodata.uk_glx_geodata_retail_place_footfall_tracker_mapp
+    WHERE rpid = %{id}
+),
+
+LOCATION_RAW AS (
+    SELECT DISTINCT ON ((elem->>'month')::date)
+        (elem->>'month')::date AS month_date,
+        NULLIF(elem->>'yoy', '')::numeric AS yoy
+    FROM TARGET_RP r
+    CROSS JOIN LATERAL jsonb_array_elements(COALESCE(NULLIF(r.json_array::jsonb, 'null'), '[]')) AS elem
+    WHERE NULLIF(elem->>'month', '') IS NOT NULL
+    ORDER BY (elem->>'month')::date
+),
+
+REGION_RAW AS (
+    SELECT DISTINCT ON ((elem->>'month')::date)
+        (elem->>'month')::date AS month_date,
+        NULLIF(elem->>'yoy', '')::numeric AS yoy
+    FROM TARGET_RP r
+    INNER JOIN geodata.uk_glx_geodata_retail_place_footfall_tracker_aggregate a
+        ON a.agg_value = r.gor
+    CROSS JOIN LATERAL jsonb_array_elements(COALESCE(NULLIF(a.json_array::jsonb, 'null'), '[]')) AS elem
+    WHERE NULLIF(elem->>'month', '') IS NOT NULL
+    ORDER BY (elem->>'month')::date
+),
+
+RP_TYPE_RAW AS (
+    SELECT DISTINCT ON ((elem->>'month')::date)
+        (elem->>'month')::date AS month_date,
+        NULLIF(elem->>'yoy', '')::numeric AS yoy
+    FROM TARGET_RP r
+    INNER JOIN geodata.uk_glx_geodata_retail_place_footfall_tracker_aggregate a
+        ON a.agg_value = r.type
+    CROSS JOIN LATERAL jsonb_array_elements(COALESCE(NULLIF(a.json_array::jsonb, 'null'), '[]')) AS elem
+    WHERE NULLIF(elem->>'month', '') IS NOT NULL
+    ORDER BY (elem->>'month')::date
+),
+
+CALENDAR AS (
     SELECT
-    r.gor,
-    r.type,
-    jsonb_array_elements(r.json_array)-> 'yoy' as yoy,
-    jsonb_array_elements(r.json_array)-> 'month' AS month,
-    CONCAT(TO_CHAR(((jsonb_array_elements(r.json_array)->> 'month')::DATE),'Mon'),' ',TO_CHAR(((jsonb_array_elements(r.json_array)->> 'month')::DATE),'YYYY')) AS month_label
-    FROM
-    geodata.uk_glx_geodata_retail_place_footfall_tracker_mapp r
-    WHERE r.rpid = %{id}
-    ORDER BY jsonb_array_elements(r.json_array)-> 'month' DESC
-    LIMIT 24
+        month_date,
+        to_jsonb(to_char(month_date, 'YYYY-MM-DD')) AS month,
+        CONCAT(TO_CHAR(month_date, 'Mon'), ' ', TO_CHAR(month_date, 'YYYY')) AS month_label
+    FROM (
+        SELECT month_date
+        FROM (
+            SELECT month_date FROM LOCATION_RAW
+            UNION
+            SELECT month_date FROM REGION_RAW
+            UNION
+            SELECT month_date FROM RP_TYPE_RAW
+        ) all_months
+        ORDER BY month_date DESC
+        LIMIT 24
+    ) recent_months
+    ORDER BY month_date ASC
 ),
 
-DATA AS (
-    SELECT * FROM DATA_24MONTHS
-    ORDER BY month ASC
-),
-
-REGION_DATA_24MONTHS AS (
+ALIGNED AS (
     SELECT
-    jsonb_array_elements(a.json_array::jsonb)-> 'yoy' as yoy,
-    jsonb_array_elements(a.json_array::jsonb)-> 'month' AS month
-    FROM (SELECT gor FROM geodata.uk_glx_geodata_retail_place_footfall_tracker_mapp WHERE rpid=%{id}) x
-    LEFT JOIN geodata.uk_glx_geodata_retail_place_footfall_tracker_aggregate a
-    ON a.agg_value = x.gor
-    ORDER BY jsonb_array_elements(a.json_array::jsonb)-> 'month' DESC
-    LIMIT 24
-),
+        c.month_date,
+        c.month,
+        c.month_label,
+        l.yoy AS location_yoy,
+        reg.yoy AS region_yoy,
+        rt.yoy AS rp_type_yoy
+    FROM CALENDAR c
+    LEFT JOIN LOCATION_RAW l ON l.month_date = c.month_date
+    LEFT JOIN REGION_RAW reg ON reg.month_date = c.month_date
+    LEFT JOIN RP_TYPE_RAW rt ON rt.month_date = c.month_date
+)
 
-REGION_DATA AS (
-    SELECT *
-    FROM REGION_DATA_24MONTHS
-    ORDER BY month ASC
-),
-
-REGION_YOY_24MONTHS AS (
-     SELECT
-    jsonb_array_elements(a.json_array::jsonb)-> 'yoy' as yoy,
-    jsonb_array_elements(a.json_array::jsonb)-> 'month' AS month
-    FROM (SELECT type FROM geodata.uk_glx_geodata_retail_place_footfall_tracker_mapp WHERE rpid=%{id}) x
-    LEFT JOIN geodata.uk_glx_geodata_retail_place_footfall_tracker_aggregate a
-    ON a.agg_value = x.type
-    ORDER BY jsonb_array_elements(a.json_array::jsonb)-> 'month' DESC
-    LIMIT 24
-),
-
-REGION_YOY AS (
-    SELECT *
-    FROM REGION_YOY_24MONTHS
-    ORDER BY month ASC
-),
-
-RP_GRAPH AS (
-    SELECT
+SELECT
+  ARRAY[
     json_build_object(
       'data',
-      array_agg(DATA.yoy::NUMERIC*100),
+      COALESCE(array_agg(location_yoy * 100 ORDER BY month_date ASC), ARRAY[]::numeric[]),
       'month',
-      array_agg(DATA.month),
+      COALESCE(array_agg(month ORDER BY month_date ASC), ARRAY[]::jsonb[]),
       'label',
       'Location YOY Change %',
       'backgroundColor',
@@ -73,18 +94,12 @@ RP_GRAPH AS (
       8,
       'tension',
       0.7
-    ) dataset,
-    array_agg(DATA.month_label) AS labels
-  FROM DATA
-),
-
-REGION_GRAPH AS (
-    SELECT
+    ),
     json_build_object(
       'data',
-      array_agg(REGION_DATA.yoy::NUMERIC*100),
+      COALESCE(array_agg(region_yoy * 100 ORDER BY month_date ASC), ARRAY[]::numeric[]),
       'month',
-      array_agg(REGION_DATA.month),
+      COALESCE(array_agg(month ORDER BY month_date ASC), ARRAY[]::jsonb[]),
       'label',
       'Region Aggregate YOY Change %',
       'backgroundColor',
@@ -101,17 +116,12 @@ REGION_GRAPH AS (
       8,
       'tension',
       0.7
-    ) dataset
-  FROM REGION_DATA
-),
-
-REGION_YOY_GRAPH AS (
-  SELECT
+    ),
     json_build_object(
       'data',
-      array_agg(REGION_YOY.yoy::NUMERIC*100),
+      COALESCE(array_agg(rp_type_yoy * 100 ORDER BY month_date ASC), ARRAY[]::numeric[]),
       'month',
-      array_agg(REGION_YOY.month),
+      COALESCE(array_agg(month ORDER BY month_date ASC), ARRAY[]::jsonb[]),
       'label',
       'RP Type Aggregate YOY Change %',
       'backgroundColor',
@@ -128,18 +138,7 @@ REGION_YOY_GRAPH AS (
       8,
       'tension',
       0.7
-    ) dataset
-  FROM REGION_YOY
-)
-
-SELECT
-  ARRAY[
-   RP_GRAPH.dataset,
-   REGION_GRAPH.dataset,
-   REGION_YOY_GRAPH.dataset
+    )
   ] AS datasets,
-  RP_GRAPH.labels AS labels
-FROM
-  RP_GRAPH,
-  REGION_GRAPH,
-  REGION_YOY_GRAPH;
+  COALESCE(array_agg(month_label ORDER BY month_date ASC), ARRAY[]::text[]) AS labels
+FROM ALIGNED;
