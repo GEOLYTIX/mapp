@@ -21,20 +21,27 @@
           "format": "tiles",
           "URI": "https://{a-c}.tile.openstreetmap.org/{z}/{x}/{y}.png",
           "attribution": {
-            "© OpenStreetMap": "http://www.openstreetmap.org/copyright"
+            "© OpenStreetMap": "https://www.openstreetmap.org/copyright"
           }
         },
         "retail_points": {
           "name": "Retail Points",
-          "format": "cluster",
+          "format": "geojson",
           "dbs": "GLX",
           "table": "retail_points",
           "qID": "id",
           "geom": "geom_p_4326",
           "srid": "4326",
-          "cluster_label": "store_name",
-          "cluster_cat": "retailer",
-          "cluster_resolution": 0.2,
+          "cluster": {
+            "distance": 50,
+            "label": "store_name"
+          },
+          "filter": {
+            "include": [
+              "retailer",
+              "fascia"
+            ]
+          },
           "hover": {
             "field": "store_name"
           },
@@ -110,8 +117,10 @@
               "strokeWidth": 3
             },
             "default": {
-              "type": "dot",
-              "fillColor": "#006666"
+              "icon": {
+                "type": "dot",
+                "fillColor": "#006666"
+              }
             },
             "highlight": {
               "scale": 1.3
@@ -244,9 +253,11 @@
             "distance": 50,
             "label": "store_name"
           },
-          "properties": {
-            "retailer": "retailer",
-            "store_name": "store_name"
+          "filter": {
+            "include": [
+              "retailer",
+              "fascia"
+            ]
           },
           "hover": {
             "field": "store_name"

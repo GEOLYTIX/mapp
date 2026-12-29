@@ -1,8 +1,5 @@
 {
     "locale": {
-        "plugins": [
-            "https://geolytix.github.io/mapp/plugins/s3_bucket.js"
-        ],
         "s3_bucket": {
             "region": "eu-west-2",
             "bucket": "test-bucket-glx"
@@ -13,7 +10,7 @@
                 "format": "tiles",
                 "URI": "https://{a-c}.tile.openstreetmap.org/{z}/{x}/{y}.png",
                 "attribution": {
-                    "© OpenStreetMap": "http://www.openstreetmap.org/copyright"
+                    "© OpenStreetMap": "https://www.openstreetmap.org/copyright"
                 }
             },
             "scratch_geojson": {
