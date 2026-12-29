@@ -26,16 +26,16 @@
                             "strokeColor": "#090"
                         }
                     },
-                    "edit": {
+                    "draw": {
                         "polygon": {
                             "snap": true
                         },
                         "circle": true,
                         "rectangle": true,
                         "line": true,
-                        "point": true,
-                        "delete": true
+                        "point": true
                     },
+                    "deleteLocation": true,
                     "infoj": [
                         {
                             "type": "geometry",

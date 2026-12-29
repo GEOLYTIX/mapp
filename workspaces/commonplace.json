@@ -1,9 +1,6 @@
 {
     "locales": {
         "Global": {
-            "plugins": [
-                "https://geolytix.github.io/mapp/plugins/sentiment_theme.js"
-            ],
             "layers": {
                 "OSM": {
                     "display": true,
@@ -41,16 +38,68 @@
                     ],
                     "style": {
                         "selected": null,
-                        "theme": {
-                            "type": "sentiment",
-                            "field": "sentiment",
-                            "sentimentColour": {
-                                "0": "#00ac5d",
-                                "25": "#89c92d",
-                                "50": "#feb000",
-                                "75": "#ff7700",
-                                "100": "#e80030"
+                        "default": {
+                            "icon": {
+                                "type": "dot",
+                                "fillColor": "#00ac5d"
                             }
+                        },
+                        "theme": {
+                            "type": "graduated",
+                            "graduated_breaks": "greater_than",
+                            "field": "sentiment",
+                            "cat_arr": [
+                                {
+                                    "value": 0,
+                                    "label": "0+",
+                                    "style": {
+                                        "icon": {
+                                            "type": "dot",
+                                            "fillColor": "#00ac5d"
+                                        }
+                                    }
+                                },
+                                {
+                                    "value": 25,
+                                    "label": "25+",
+                                    "style": {
+                                        "icon": {
+                                            "type": "dot",
+                                            "fillColor": "#89c92d"
+                                        }
+                                    }
+                                },
+                                {
+                                    "value": 50,
+                                    "label": "50+",
+                                    "style": {
+                                        "icon": {
+                                            "type": "dot",
+                                            "fillColor": "#feb000"
+                                        }
+                                    }
+                                },
+                                {
+                                    "value": 75,
+                                    "label": "75+",
+                                    "style": {
+                                        "icon": {
+                                            "type": "dot",
+                                            "fillColor": "#ff7700"
+                                        }
+                                    }
+                                },
+                                {
+                                    "value": 100,
+                                    "label": "100",
+                                    "style": {
+                                        "icon": {
+                                            "type": "dot",
+                                            "fillColor": "#e80030"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     }
                 }

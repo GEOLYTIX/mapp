@@ -27,14 +27,22 @@
           "retail_points": {
             "name": "Retail Points",
             "display": true,
-            "format": "cluster",
+            "format": "geojson",
             "dbs": "GLX",
             "table": "retail_points",
             "qID": "id",
             "geom": "geom_p_4326",
             "srid": "4326",
-            "cluster_label": "store_name",
-            "cluster_cat": "retailer",
+            "cluster": {
+              "distance": 50,
+              "label": "store_name"
+            },
+            "filter": {
+              "include": [
+                "retailer",
+                "fascia"
+              ]
+            },
             "hover": {
               "field": "store_name"
             },

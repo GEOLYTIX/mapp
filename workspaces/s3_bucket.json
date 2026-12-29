@@ -1,8 +1,5 @@
 {
     "locale": {
-        "plugins": [
-            "https://geolytix.github.io/mapp/plugins/s3_bucket.js"
-        ],
         "s3_bucket": {
             "region": "eu-west-2",
             "bucket": "test-bucket-glx"
