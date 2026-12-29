@@ -148,7 +148,12 @@
       }
     });
 
-    const layers = (await mapp.utils.promiseAll((locale.layers || []).map(
+    // The host may provide the locale layers as an array of keys or as an object.
+    const layerKeys = Array.isArray(locale.layers)
+      ? locale.layers
+      : Object.keys(locale.layers || {});
+
+    const layers = (await mapp.utils.promiseAll(layerKeys.map(
       layer => mapp.utils.xhr(`${host}/api/workspace/layer?`
         + `locale=${locale.key}&layer=${layer}`))))
       .filter(layer => layer && !(layer instanceof Error));
