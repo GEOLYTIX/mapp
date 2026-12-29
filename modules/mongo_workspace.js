@@ -1,22 +1,47 @@
 const { MongoClient } = require('mongodb');
 
+const ALLOWED_COMMANDS = new Set(['findOne', 'find', 'countDocuments', 'distinct']);
+const DEFAULT_MAX_DOCS = 1000;
+
 module.exports = async req => {
 
   if (!process.env.MONGODB) return;
 
+  const params = req?.params || {};
+  const cmd = params.cmd || 'findOne';
+
+  if (!ALLOWED_COMMANDS.has(cmd)) {
+    throw new Error(`Unsupported MongoDB command: ${cmd}`);
+  }
+
+  if (!params.db || typeof params.db !== 'string') {
+    throw new Error('Missing MongoDB database name');
+  }
+
+  if (!params.collection || typeof params.collection !== 'string') {
+    throw new Error('Missing MongoDB collection name');
+  }
+
   const client = new MongoClient(process.env.MONGODB);
 
   try {
-    
-    const db = client.db(req.params.db);
-    const collection = db.collection(req.params.collection);
-    const response = await collection[req.params.cmd||'findOne'](req.params.query, req.params.options, req.params.lang);
+
+    const db = client.db(params.db);
+    const collection = db.collection(params.collection);
+    const response = await collection[cmd](params.query, params.options, params.lang);
+
+    if (response && typeof response.toArray === 'function') {
+      if (typeof response.limit === 'function' && !params.options?.limit) {
+        response.limit(DEFAULT_MAX_DOCS);
+      }
+      return await response.toArray();
+    }
 
     return response;
 
   } finally {
 
-    // Ensures that the client will close when you finish/error
+    // Ensures that the client will close after results are materialized or on error.
     await client.close();
   }
 

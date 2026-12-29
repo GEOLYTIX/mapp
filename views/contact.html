@@ -88,7 +88,9 @@
 
   window.onload = async () => {
 
-    const ancestorOrigin = window.location.ancestorOrigins[0] || 'https://geolytix.com'
+    const defaultOrigin = 'https://geolytix.com'
+
+    const ancestorOrigin = window.location?.ancestorOrigins?.[0] || defaultOrigin
 
     const ancestorOrigins = {
       'https://geolytix.com': 1,
@@ -106,18 +108,21 @@
     // Load the Offices locale.
     const locale = await mapp.utils.xhr(`${host}/api/workspace/locale?locale=Offices`);
 
+    if (!locale || locale instanceof Error) return;
+
     mapp.hooks.current.plugins && await mapp.utils.loadPlugins(locale.plugins);
 
-    const mapview = mapp.Mapview({
+    locale.mapviewControls ??= ['Zoom'];
+    locale.ScaleLine ??= 'metric';
+
+    const mapview = await mapp.Mapview({
       host: host,
       target: 'Map',
       locale: locale,
       scrollWheelZoom: true,
-      scalebar: 'metric',//'imperial'
-      controls: [new ol.control.Zoom()],
       hooks: true,
       attribution: {
-        target: document.querySelector('#Map > .attribution-links'),
+        target: document.querySelector('#Map > .attribution-links') || document.getElementById('Map'),
         links: {
           [`XYZ v${mapp.version}`]: 'https://geolytix.github.io/xyz',
           ['SHA']: `https://github.com/GEOLYTIX/xyz/commit/${mapp.hash}`,
@@ -130,9 +135,10 @@
       ? ['Autonavi', 'Offices']
       : ['Base', 'Offices', 'Label']
 
-    const layers = await mapp.utils.promiseAll(restrictedLayers.map(
+    const layers = (await mapp.utils.promiseAll(restrictedLayers.map(
       layer => mapp.utils.xhr(`${host}/api/workspace/layer?`
-        + `locale=${locale.key}&layer=${layer}`)))
+        + `locale=${locale.key}&layer=${layer}`))))
+      .filter(layer => layer && !(layer instanceof Error))
 
     layers.forEach(layer => layer.display = true)
 
@@ -150,7 +156,10 @@
 
         let html = location.infoj.find(entry => entry.field === 'website')
 
-        location.view = document.getElementById('Location').innerHTML = html.value
+        const locationEl = document.getElementById('Location')
+        if (locationEl && html) {
+          location.view = locationEl.innerHTML = html.value
+        }
 
         return true;
       }
@@ -158,10 +167,14 @@
 
     mapview.interactions.highlight();
 
-    mapp.location.get({
-      layer: mapview.layers.Offices,
-      id: ancestorOrigins[ancestorOrigin]
-    });
+    const officeId = ancestorOrigins[ancestorOrigin] ?? ancestorOrigins[defaultOrigin];
+
+    if (mapview.layers?.Offices) {
+      mapp.location.get({
+        layer: mapview.layers.Offices,
+        id: officeId
+      });
+    }
 
   }
 

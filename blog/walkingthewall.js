@@ -61,19 +61,25 @@ function init(_xyz) {
 
             let container = _xyz.utils.html.node`<div class="wrap"><h4>Walking the Great Wall of China${info}`;
 
-            let _info = new ol.Overlay({
-              element: container,
-              position: proj([41.6795, 105.02577]),
-              positioning: 'center-center',
-              offset: [0, 0]
-            });
+            const defaultAnchor = [105.02577, 41.6795];
+            const currentGeo = JSON.parse(current_location);
+            const infoPosition = proj(currentGeo?.coordinates) || proj(defaultAnchor);
 
-            _xyz.map.addOverlay(_info);
+            if (infoPosition) {
+              let _info = new ol.Overlay({
+                element: container,
+                position: infoPosition,
+                positioning: 'center-center',
+                offset: [0, 0]
+              });
+
+              _xyz.map.addOverlay(_info);
+            }
 
             location.geometries.map(l => l.setZIndex(3000));
 
             let currentMarker = _xyz.mapview.geoJSON({
-              geometry: JSON.parse(current_location),
+              geometry: currentGeo,
               style: new ol.style.Style({
                 image: new ol.style.Circle({
                   fill: new ol.style.Fill({
@@ -101,26 +107,34 @@ function init(_xyz) {
               
             }
 
-            let overlay = pulsatingCircleAnimation(JSON.parse(current_location));
-            _xyz.map.addOverlay(overlay);
+            let overlay = pulsatingCircleAnimation(currentGeo);
+            if (overlay) _xyz.map.addOverlay(overlay);
 
 
         }
     });
 
     function proj(coordinates){
+      if (!Array.isArray(coordinates) || coordinates.length < 2) return null;
 
       let lng = parseFloat(coordinates[0]),
           lat = parseFloat(coordinates[1]);
 
-      return ol.proj.transform([lng, lat], 'EPSG:4326', `EPSG:${_xyz.mapview.srid}`);
+      if (!Number.isFinite(lng) || !Number.isFinite(lat) || lng < -180 || lng > 180 || lat < -90 || lat > 90) {
+        return null;
+      }
+
+      const transformed = ol.proj.transform([lng, lat], 'EPSG:4326', `EPSG:${_xyz.mapview.srid}`);
+      return transformed.every(Number.isFinite) ? transformed : null;
     }
 
-    function pulsatingCircleAnimation(coordinates) {
+    function pulsatingCircleAnimation(geometry) {
+        const position = proj(geometry?.coordinates);
+        if (!position) return null;
      
         return new ol.Overlay({
             element: _xyz.utils.html.node`<div class="hello">`,
-            position: proj(coordinates.coordinates),
+            position,
             positioning: 'center-center',
             offset: [0, 0]
         });
