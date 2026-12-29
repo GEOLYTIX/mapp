@@ -309,6 +309,21 @@ async function create(dataview) {
     dataview.resizeObserver.observe(dataview.target);
   }
 
+  // Native editors don't enable the save button.
+  table.on('cellEdited', (cell) => {
+    const saveBtn = getSaveButton(dataview);
+    if (!saveBtn) return;
+    saveBtn.disabled = false;
+    cell.getElement().classList.add('tabulator-edited');
+  });
+
+  // The data refreshed after a save is requested again once an open edit is cancelled.
+  table.on('cellEditCancelled', () => {
+    if (!state.stale || hasTableEdits(dataview)) return;
+    state.stale = false;
+    dataview.update?.();
+  });
+
   // Assign tabulator events from object.
   mapp.ui.utils.tabulator.events(dataview);
 
@@ -369,6 +384,19 @@ function setData(data) {
     return;
   }
 
+  // The refresh after a save must not discard edits made while waiting.
+  if (state?.refresh) {
+    state.refresh = false;
+
+    if (
+      hasTableEdits(this) ||
+      this.Tabulator.element.querySelector('.tabulator-editing')
+    ) {
+      state.stale = true;
+      return;
+    }
+  }
+
   // The display flag is not updated when a tab is shown again.
   const hidden = this.display === false && !this.tab;
 
@@ -403,6 +431,12 @@ function setData(data) {
 
   // Set data to the tabulator object
   this.Tabulator.setData(data);
+
+  if (state) state.stale = false;
+
+  // The edited cells have been replaced.
+  const saveBtn = this.toolbar?.save_edits && getSaveButton(this);
+  if (saveBtn) saveBtn.disabled = true;
 
   this.data = data;
 
@@ -1695,6 +1729,22 @@ The method will save the edited fields to the database.
 @property {Object} toolbar.save_edits.dependents_layers The dependent layers of the dataview, that should be reloaded after saving the data. These may be layers on the mapview, or layers defined in an infoj entry.
 */
 async function saveOnClick(e, _this) {
+  const state = tableState.get(_this.Tabulator);
+
+  // A later save must not overtake an earlier save of the same cell.
+  const previous = state?.saving;
+
+  const saving = (async () => {
+    await previous;
+    await saveEdits(e, _this, state);
+  })();
+
+  if (state) state.saving = saving.catch(() => {});
+
+  return saving;
+}
+
+async function saveEdits(e, _this, state) {
   const saveParams = _this.toolbar.save_edits;
   const saveTable = saveParams.table ?? _this.layer?.table;
   const saveBtn = e?.target || getSaveButton(_this);
@@ -1881,6 +1931,9 @@ async function saveOnClick(e, _this) {
   }
 
   typeof _this.layer?.reload === 'function' && _this.layer.reload();
+
+  // The location view will update the dataview.
+  if (state && _this.location?.view) state.refresh = true;
 
   _this.location?.view?.dispatchEvent(new Event('updateInfo'));
 
