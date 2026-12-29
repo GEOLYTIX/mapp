@@ -106,6 +106,10 @@ mapp.plugins.googleMaps = async (googleMaps) => {
   }
 };
 
+// The requests must not become part of the locale which may be stored.
+const googleRequests = new WeakMap();
+const googleItems = new WeakMap();
+
 mapp.utils.gazetteer.GOOGLE = googleGazetteer;
 
 /**
@@ -138,20 +142,24 @@ function googleGazetteer(term, gazetteer) {
   if (!mapp.utils.google.AutocompleteService) return;
 
   // A response must be ignored if superseded by a later request or changed input.
-  const request = Symbol(term);
-  gazetteer.googleRequest = request;
+  const request = {};
+  googleRequests.set(gazetteer, request);
 
   mapp.utils.google.AutocompleteService.getPlacePredictions({
     ...{ input: term },
     ...gazetteer.options,
   })
     .then((response) => {
-      if (gazetteer.googleRequest !== request) return;
+      if (googleRequests.get(gazetteer) !== request) return;
       if (gazetteer.input && gazetteer.input.value !== term) return;
 
-      response.predictions.forEach((prediction) => {
-        gazetteer.list.append(gazetteerListItem(gazetteer, prediction));
-      });
+      // Remove the results from an earlier request for the same term.
+      const items = response.predictions.map((prediction) =>
+        gazetteerListItem(gazetteer, prediction),
+      );
+      googleItems.get(gazetteer)?.forEach((item) => item.remove());
+      googleItems.set(gazetteer, items);
+      gazetteer.list.append(...items);
     })
     .catch((err) => console.error('Google Places search failed:', err));
 }
