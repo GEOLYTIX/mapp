@@ -465,6 +465,7 @@ function subtract(val, opt) {
   // val and opt.subtract must be numbers.
   if (
     val === null ||
+    val === '' ||
     opt?.subtract === null ||
     isNaN(val) ||
     isNaN(opt?.subtract)
