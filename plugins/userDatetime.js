@@ -113,6 +113,8 @@ async function updateCallback() {
 
   if (response instanceof Error) {
     console.error('Failed to update userDatetime metadata:', response);
+    // Entries following a disabled view have not been rendered.
+    entry.location.view?.dispatchEvent(new Event('render'));
     return;
   }
 

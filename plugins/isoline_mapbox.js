@@ -321,10 +321,7 @@ function isoline_mapbox_location_entry(entry) {
       <button
         class="flat wide bold primary-colour"
         onclick=${() => {
-          if (entry.L) {
-            entry.location.layer.mapview.Map.removeLayer(entry.L);
-            delete entry.L;
-          }
+          entry.location.removeLayer(entry);
           delete entry.value;
           delete entry.error;
           entry.disabled = false;
@@ -380,6 +377,10 @@ async function entry_api(entry = this) {
 
   if (!entry.params.lnglat) {
     console.warn('No lnglat param for Mapbox isoline generation.');
+    entry.display = false;
+    const chkbox = entry.chkbox?.querySelector('input');
+    if (chkbox) chkbox.checked = false;
+    entry.location.view?.classList.remove('disabled');
     return;
   }
 
@@ -437,7 +438,8 @@ async function entry_api(entry = this) {
       // The layer must be reloaded when the location is closed.
       if (entry.field) entry.location.layerStale = true;
 
-      entry.field &&
+      const saved =
+        entry.field &&
         (await mapp.utils.xhr({
           method: 'POST',
           url:
@@ -455,6 +457,12 @@ async function entry_api(entry = this) {
             [entry.field]: entry.value,
           }),
         }));
+
+      if (saved instanceof Error) {
+        mapp.ui.elements.alert({
+          text: mapp.dictionary.location_update_failed,
+        });
+      }
     })
     .finally(async () => {
       if (entry.dependents && !entry.error) {

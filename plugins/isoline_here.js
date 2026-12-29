@@ -480,10 +480,7 @@ function isoline_here_location_entry(entry) {
         <button
           class='flat wide bold primary-colour'
         onclick=${() => {
-          if (entry.L) {
-            entry.location.layer.mapview.Map.removeLayer(entry.L);
-            delete entry.L;
-          }
+          entry.location.removeLayer(entry);
           delete entry.value;
           delete entry.features;
           delete entry.error;
@@ -534,6 +531,9 @@ async function showLayerFeatures() {
   }
 
   if (!this.features?.length) return;
+
+  // Another request may have completed while waiting.
+  this.location.removeLayer(this);
 
   const mapview = this.location.layer.mapview;
 
@@ -612,6 +612,10 @@ async function entry_api(entry = this) {
 
   if (!entry.params.lnglat) {
     console.warn('No lnglat param for HERE isoline generation.');
+    entry.display = false;
+    const chkbox = entry.chkbox?.querySelector('input');
+    if (chkbox) chkbox.checked = false;
+    entry.location.view?.classList.remove('disabled');
     return;
   }
 
@@ -694,6 +698,13 @@ async function entry_api(entry = this) {
           })
           .filter(Boolean);
 
+        if (!entry.features.length) {
+          entry.display = false;
+          entry.error = true;
+          entry.disabled = true;
+          return;
+        }
+
         // Create geometry value
       } else {
         const polygons = decodePolylines(largestIsoline(response.isolines), entry.srid);
@@ -720,7 +731,8 @@ async function entry_api(entry = this) {
         // The layer must be reloaded when the location is closed.
         if (entry.field) entry.location.layerStale = true;
 
-        entry.field &&
+        const saved =
+          entry.field &&
           (await mapp.utils.xhr({
             method: 'POST',
             url:
@@ -738,6 +750,12 @@ async function entry_api(entry = this) {
               [entry.field]: entry.value,
             }),
           }));
+
+        if (saved instanceof Error) {
+          mapp.ui.elements.alert({
+            text: mapp.dictionary.location_update_failed,
+          });
+        }
       }
     })
     .finally(async () => {
