@@ -1,11 +1,20 @@
-WITH x AS (
+WITH totals AS (
     SELECT
-        round((dwelling_ownhome / NULLIF((dwelling_ownhome + dwelling_socialrented + dwelling_privaterented + dwelling_rentfree), 0)) * 100, 0) as dwelling_ownhome,
-        round((dwelling_socialrented / NULLIF((dwelling_ownhome + dwelling_socialrented + dwelling_privaterented + dwelling_rentfree), 0)) * 100, 0) as dwelling_socialrented,
-        round((dwelling_privaterented / NULLIF((dwelling_ownhome + dwelling_socialrented + dwelling_privaterented + dwelling_rentfree), 0)) * 100, 0) as dwelling_privaterented,
-        round((dwelling_rentfree / NULLIF((dwelling_ownhome + dwelling_socialrented + dwelling_privaterented + dwelling_rentfree), 0)) * 100, 0) as dwelling_rentfree
+        COALESCE(dwelling_ownhome, 0)::numeric AS dwelling_ownhome,
+        COALESCE(dwelling_socialrented, 0)::numeric AS dwelling_socialrented,
+        COALESCE(dwelling_privaterented, 0)::numeric AS dwelling_privaterented,
+        COALESCE(dwelling_rentfree, 0)::numeric AS dwelling_rentfree,
+        NULLIF((COALESCE(dwelling_ownhome, 0) + COALESCE(dwelling_socialrented, 0) + COALESCE(dwelling_privaterented, 0) + COALESCE(dwelling_rentfree, 0))::numeric, 0) AS total
     FROM ${table}
     WHERE id = %{id}
+),
+x AS (
+    SELECT
+        round((dwelling_ownhome / total) * 100, 0) AS dwelling_ownhome,
+        round((dwelling_socialrented / total) * 100, 0) AS dwelling_socialrented,
+        round((dwelling_privaterented / total) * 100, 0) AS dwelling_privaterented,
+        round((dwelling_rentfree / total) * 100, 0) AS dwelling_rentfree
+    FROM totals
 )
 
 SELECT
