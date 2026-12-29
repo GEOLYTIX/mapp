@@ -198,6 +198,8 @@ class StyleColumnsModule extends Module {
 
 Tabulator.registerModule(StyleColumnsModule);
 
+const tableState = new WeakMap();
+
 /**
 @function create
 @description
@@ -214,9 +216,12 @@ async function create(dataview) {
   // Apply tabulator column methods
   mapp.ui.utils.tabulator.columns(dataview);
 
+  // Disconnect any previous resize observer on dynamic recreation.
+  dataview.resizeObserver?.disconnect();
+
   // Await initialisation of Tabulator object.
   // TODO Document and/or removed commented options.
-  dataview.Tabulator = new Tabulator(dataview.target, {
+  const table = new Tabulator(dataview.target, {
     //renderVertical: 'basic',
     //renderHorizontal: 'virtual',
 
@@ -226,21 +231,51 @@ async function create(dataview) {
     ...dataview.table,
   });
 
+  dataview.Tabulator = table;
+
+  const state = {
+    built: false,
+    destroyed: false,
+    hasPending: false,
+    pendingData: undefined,
+  };
+  tableState.set(table, state);
+
+  table.on('tableDestroyed', () => {
+    state.destroyed = true;
+    state.hasPending = false;
+    state.pendingData = undefined;
+    if (dataview.Tabulator === table) {
+      dataview.resizeObserver?.disconnect();
+    }
+  });
+
   // Check if the dataview.Tabulator has pagination:true but no paginationSize, set it to 100
-  if (dataview.Tabulator.pagination && !dataview.Tabulator.paginationSize) {
-    dataview.Tabulator.paginationSize = 100;
+  if (table.pagination && !table.paginationSize) {
+    table.paginationSize = 100;
   }
 
-  // Await for the Tabulator table instance to be built in Promise
-  await new Promise((resolve) => dataview.Tabulator.on('tableBuilt', resolve));
+  // Install setData immediately so fast responses arriving before tableBuilt are buffered.
+  dataview.setData = mapp.ui.utils.tabulator.setData;
+
+  // Await for the Tabulator table instance to be built (or destroyed) in Promise
+  await new Promise((resolve) => {
+    table.on('tableBuilt', resolve);
+    table.on('tableDestroyed', resolve);
+  });
+
+  if (state.destroyed || dataview.Tabulator !== table) {
+    return;
+  }
+
+  state.built = true;
 
   // TODO Document scrollHorizontal method. What does it do? Is this needed?
-  dataview.Tabulator.on('scrollHorizontal', (left) => {
-    const ul_parents =
-      dataview.Tabulator.element.querySelectorAll('.ul-parent');
+  table.on('scrollHorizontal', (left) => {
+    const ul_parents = table.element.querySelectorAll('.ul-parent');
 
     // Get the table element bounds.
-    const table_bounds = dataview.Tabulator.element.getBoundingClientRect();
+    const table_bounds = table.element.getBoundingClientRect();
 
     for (const ul_parent of ul_parents) {
       // Get the ul_parent bounds.
@@ -265,7 +300,9 @@ async function create(dataview) {
     dataview.resizeObserver = new ResizeObserver(() => {
       clearTimeout(debounce);
       debounce = setTimeout(() => {
-        dataview.target.offsetHeight > 9 && dataview.Tabulator.redraw();
+        if (dataview.Tabulator === table && !state.destroyed && dataview.target.offsetHeight > 9) {
+          table.redraw();
+        }
       }, 800);
     });
 
@@ -275,11 +312,14 @@ async function create(dataview) {
   // Assign tabulator events from object.
   mapp.ui.utils.tabulator.events(dataview);
 
-  // Set Tabulator data.
-  dataview.setData = mapp.ui.utils.tabulator.setData;
-
-  // Set dataview.data if provided.
-  dataview.data && dataview.setData(dataview.data);
+  // Flush buffered data or initial dataview.data.
+  if (state.hasPending) {
+    dataview.setData(state.pendingData);
+    state.hasPending = false;
+    state.pendingData = undefined;
+  } else if (dataview.data) {
+    dataview.setData(dataview.data);
+  }
 }
 
 /**
@@ -319,7 +359,22 @@ The setData method will set the data for the Tabulator object from the dataview 
 @param {Array} data The data array to be set in the Tabulator object.
 */
 function setData(data) {
-  if (this.noDataMask && !data) {
+  const state = this.Tabulator ? tableState.get(this.Tabulator) : undefined;
+
+  if (state?.destroyed) return;
+
+  if (state && !state.built) {
+    state.pendingData = data;
+    state.hasPending = true;
+    return;
+  }
+
+  // The display flag is not updated when a tab is shown again.
+  const hidden = this.display === false && !this.tab;
+
+  if (hidden) {
+    // The data must be set but the target must not be shown.
+  } else if (this.noDataMask && !data) {
     this.noDataMask =
       typeof this.noDataMask === 'string' ? this.noDataMask : 'No Data';
 
@@ -352,7 +407,7 @@ function setData(data) {
   this.data = data;
 
   // Execute setDataCallback method if defined as function.
-  typeof this.setDataCallback === 'function' && this.setDataCallback(_this);
+  typeof this.setDataCallback === 'function' && this.setDataCallback(this);
 }
 
 /** 
@@ -398,14 +453,14 @@ function columns(_this) {
 
     // Assign custom editor from ui utils
     if (Object.hasOwn(mapp.ui.utils.tabulator.editor, col.editor)) {
-      if (_this.save_map) {
-        col.editor =
-          mapp.ui.utils.tabulator.editor[_this.save_map[col.title][type]](
-            _this
-          );
-      } else {
-        col.editor = mapp.ui.utils.tabulator.editor[col.editor](_this);
-      }
+      const mappedType = _this.save_map?.[col.title]?.type;
+      const editorName = Object.hasOwn(
+        mapp.ui.utils.tabulator.editor,
+        mappedType
+      )
+        ? mappedType
+        : col.editor;
+      col.editor = mapp.ui.utils.tabulator.editor[editorName](_this);
     }
   }
 }
@@ -517,36 +572,44 @@ function numeric(_this) {
         (f) => f.field === field && f.type == `${filterType}`
       );
 
-      // Remove existing filter if found or if no value passed
-      if (filter || e.target.value === '') {
-        _this.Tabulator.removeFilter(...Object.values(filter));
-
-        // Remove layer filter
-        headerFilterParams.layerFilter &&
-          delete _this.layer.filter.current[field];
+      // Remove existing filter bound if found
+      if (filter) {
+        _this.Tabulator.removeFilter(filter.field, filter.type, filter.value);
       }
 
-      // Add filter for valid target value.
-      if (Number(e.target.value)) {
-        _this.Tabulator.addFilter(
-          field,
-          `${filterType}`,
-          Number(e.target.value)
-        );
+      // Remove only the affected bound from the layer filter
+      if (
+        headerFilterParams?.layerFilter &&
+        _this.layerFilter &&
+        _this.layer?.filter?.current?.[field]
+      ) {
+        delete _this.layer.filter.current[field][filterCurrent];
+        if (!Object.keys(_this.layer.filter.current[field]).length) {
+          delete _this.layer.filter.current[field];
+        }
+      }
+
+      // Add filter for valid finite target value (including zero).
+      const rawValue = e.target.value.trim();
+      const val = rawValue === '' ? NaN : Number(rawValue);
+      if (Number.isFinite(val)) {
+        _this.Tabulator.addFilter(field, `${filterType}`, val);
 
         // Set layer filter when layerFilter is true and headerFilterParams.layerFilter is true.
-        if (headerFilterParams.layerFilter && _this.layerFilter) {
-          // Assign the filter to the layer filter.
+        if (headerFilterParams?.layerFilter && _this.layerFilter) {
+          // Assign the filter bound to the layer filter.
           _this.layer.filter.current[field] = Object.assign(
             _this.layer.filter.current[field] || {},
-            { [filterCurrent]: Number(e.target.value) }
+            { [filterCurrent]: val }
           );
         }
       }
 
-      // Reload the layer and update the table.
-      if (_this.layerFilter) _this.layer.reload();
-      _this.update();
+      // Reload the layer and update the table when layer-linked.
+      if (headerFilterParams?.layerFilter && _this.layerFilter) {
+        _this.layer.reload();
+        _this.update();
+      }
     }
 
     // flex container must be encapsulated since tabulator will strip attribute from most senior item returned.
@@ -583,7 +646,9 @@ function dateFilter(_this) {
     onchange=${(e) => DateEvent(e, 'max')}>`;
 
     function DateEvent(e, type) {
-      const val = new Date(e.target.value).getTime() / 1000;
+      const val = e.target.value
+        ? new Date(e.target.value).getTime() / 1000
+        : NaN;
 
       // If type is min, use >= filter, else use <= filter.
       const filterType = type === 'min' ? '>=' : '<=';
@@ -594,28 +659,39 @@ function dateFilter(_this) {
         (f) => f.field === field && f.type == filterType
       );
 
-      // Remove existing filter
+      // Remove existing filter bound
       if (filter) {
-        _this.Tabulator.removeFilter(...Object.values(filter));
-
-        // Remove layer filter
-        headerFilterParams.layerFilter &&
-          delete _this.layer.filter.current[field];
+        _this.Tabulator.removeFilter(filter.field, filter.type, filter.value);
       }
 
-      // Add filter for valid target value.
-      if (val) {
+      // Remove only the affected bound from the layer filter
+      if (
+        headerFilterParams?.layerFilter &&
+        _this.layerFilter &&
+        _this.layer?.filter?.current?.[field]
+      ) {
+        delete _this.layer.filter.current[field][filterCurrent];
+        if (!Object.keys(_this.layer.filter.current[field]).length) {
+          delete _this.layer.filter.current[field];
+        }
+      }
+
+      // Add filter for valid finite target value (including epoch 0).
+      if (Number.isFinite(val)) {
         _this.Tabulator.addFilter(field, filterType, val);
 
         // Set layer filter when layerFilter is true and headerFilterParams.layerFilter is true.
-        if (headerFilterParams.layerFilter && _this.layerFilter) {
+        if (headerFilterParams?.layerFilter && _this.layerFilter) {
           _this.layer.filter.current[field] = Object.assign(
             _this.layer.filter.current[field] || {},
             { [filterCurrent]: val }
           );
-          _this.layer.reload();
-          _this.update();
         }
+      }
+
+      if (headerFilterParams?.layerFilter && _this.layerFilter) {
+        _this.layer.reload();
+        _this.update();
       }
     }
 
@@ -758,6 +834,122 @@ function set(dataview) {
   };
 }
 
+function findColumn(columns, field) {
+  if (!Array.isArray(columns)) return;
+  for (const col of columns) {
+    if (col.field === field) return col;
+    if (Array.isArray(col.columns)) {
+      const nested = findColumn(col.columns, field);
+      if (nested) return nested;
+    }
+  }
+}
+
+function getSaveButton(_this) {
+  if (_this.toolbar?.save_edits?.btn) {
+    return _this.toolbar.save_edits.btn;
+  }
+
+  const saveId = _this.toolbar?.save_edits?.save_id;
+  if (saveId) {
+    const byId = document.getElementById(saveId);
+    if (byId) return byId;
+  }
+
+  return _this.target?.parentElement?.querySelector(
+    '[data-id=tabulator-save-editor]'
+  );
+}
+
+function hasTableEdits(_this) {
+  return Boolean(_this.Tabulator?.getEditedCells?.().length);
+}
+
+/**
+@function inputEditor
+@description
+The inputEditor method returns a cell editor with an input element. The edited value is committed on change, blur, or enter. The edit is cancelled with the escape key, or if the value has not changed.
+@param {Object} _this The tabulator object
+@param {String} type The type of the input element, 'number' or 'text'.
+@returns {Function} The cell editor method.
+*/
+function inputEditor(_this, type) {
+  return (cell, onRendered, success, cancel) => {
+    const field = cell.getColumn().getField();
+    const entry = findColumn(_this.table?.columns, field);
+    const saveBtn = getSaveButton(_this);
+
+    const cellStyle = cell.getElement().style;
+    const useCellStyle = `height:${cellStyle.height};text-align:${
+      entry?.hozAlign || 'start'
+    }`;
+
+    let finished = false;
+
+    function close() {
+      finished = true;
+      cancel();
+      if (saveBtn) saveBtn.disabled = !hasTableEdits(_this);
+    }
+
+    function commit(el) {
+      // The value of a number input is empty while the input is not a number.
+      if (finished || el.validity.badInput) return;
+
+      if (el.value === initial) return close();
+
+      let value = el.value;
+
+      if (type === 'number') value = value === '' ? null : Number(value);
+
+      // The editor is removed by the success method which may trigger a blur event.
+      finished = true;
+
+      // The editor remains open if the value is rejected by a column validator.
+      if (success(value) !== true) {
+        finished = false;
+        if (saveBtn) saveBtn.disabled = !hasTableEdits(_this);
+        return;
+      }
+
+      cell.getElement().classList.add('tabulator-edited');
+      if (saveBtn) saveBtn.disabled = false;
+    }
+
+    const input = mapp.utils.html.node`
+    <input
+      data-id=${`tabulator-edit-${type}`}
+      style=${useCellStyle}
+      type=${type}
+      step=${type === 'number' ? 'any' : null}
+      placeholder=${mapp.dictionary.tabulator_type_to_edit}
+      value=${cell.getValue() ?? ''}
+      onClick=${() =>
+        !saveBtn &&
+        console.warn(
+          'Editor requires save_edits in the toolbar to save the data'
+        )}
+      onChange=${(e) => commit(e.target)}
+      onBlur=${(e) =>
+        !finished && e.target.validity.badInput ? close() : commit(e.target)}
+      onKeyDown=${(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commit(e.target);
+        } else if (e.key === 'Escape') {
+          close();
+        }
+      }}>`;
+
+    // A value which is not a number is not shown in a number input.
+    const initial = input.value;
+
+    onRendered(() => input.focus());
+
+    return input;
+  };
+}
+
 /**  
 @function number
 @description
@@ -766,49 +958,7 @@ The number method (cell editor) will return an input element for the Tabulator o
 @returns {HTMLElement} An Input element for the cell editor, that will edit the cell value.
 */
 function number(_this) {
-  return (cell, onRendered, success, cancel, editorParams) => {
-    // Select the field
-    const value = cell.getValue();
-    const field = cell.getColumn().getField();
-
-    const entry = _this.table.columns.find((column) => column.field === field);
-
-    let saveBtn = document.querySelector(
-      `#${_this.toolbar.save_edits?.save_id}`
-    );
-    saveBtn ??= _this.target.parentElement.querySelector(
-      '[data-id=tabulator-save-editor]'
-    );
-
-    const cellStyle = cell.getElement().style;
-    const useCellStyle = `height:${cellStyle.height};text-align:${
-      entry.hozAlign || 'start'
-    }`;
-
-    const input = mapp.utils.html`
-    <input
-      data-id='tabulator-edit-number'
-      style=${useCellStyle}
-      type='number' 
-      placeholder=${mapp.dictionary.tabulator_type_to_edit}
-      value=${value || null}
-      onClick=${(e) =>
-        !saveBtn &&
-        console.warn(
-          'Editor requires save_edits in the toolbar to save the data'
-        )}
-      onInput=${(e) => {
-        e.target.value = e.target.value.replace(/\D/g, '');
-        if (saveBtn?.disabled) {
-          saveBtn.disabled = false;
-        }
-        e.target.parentElement.classList.add('tabulator-edited');
-      }}
-      onChange=${(e) => cell.setValue(e.target.value, true)}
-      >`;
-
-    return mapp.utils.html.node`${input}`;
-  };
+  return inputEditor(_this, 'number');
 }
 
 /**  
@@ -819,47 +969,7 @@ The text method (cell editor) will return an input element for the Tabulator obj
 @returns {HTMLElement} An Input element for the cell editor, that will edit the cell value.
 */
 function text(_this) {
-  return (cell, onRendered, success, cancel, editorParams) => {
-    // Select the field
-    const value = cell.getValue();
-    const field = cell.getColumn().getField();
-
-    const entry = _this.table.columns.find((column) => column.field === field);
-
-    let saveBtn = document.querySelector(
-      `#${_this.toolbar.save_edits?.save_id}`
-    );
-    saveBtn ??= _this.target.parentElement.querySelector(
-      '[data-id=tabulator-save-editor]'
-    );
-
-    const cellStyle = cell.getElement().style;
-    const useCellStyle = `height:${cellStyle.height};text-align:${
-      entry.hozAlign || 'start'
-    }`;
-
-    const input = mapp.utils.html`
-    <input
-      data-id='tabulator-edit-text'
-      style=${useCellStyle}
-      type='text' 
-      placeholder=${mapp.dictionary.tabulator_type_to_edit}
-      value=${value || null}
-      onClick=${(e) =>
-        !saveBtn &&
-        console.warn(
-          'Editor requires save_edits in the toolbar to save the data'
-        )}
-      onInput=${(e) => {
-        if (saveBtn?.disabled) {
-          saveBtn.disabled = false;
-        }
-        e.target.parentElement.classList.add('tabulator-edited');
-      }}
-     onChange=${(e) => cell.setValue(e.target.value, true)}>`;
-
-    return mapp.utils.html.node`${input}`;
-  };
+  return inputEditor(_this, 'text');
 }
 
 /**
@@ -874,6 +984,7 @@ The save button will be enabled if it is disabled.
 */
 function list(_this) {
   return (cell, onRendered, success, cancel, editorParams) => {
+    const saveBtn = getSaveButton(_this);
     const dropdown = mapp.utils.html.node`<div class='ul-parent'>
       ${mapp.ui.elements.dropdown({
         data_id: 'tabulator-edit-select',
@@ -889,7 +1000,7 @@ function list(_this) {
       })}`;
 
     // Re-render the dropdown on every click to avoid it disappearing
-    onRendered(() => {
+    onRendered?.(() => {
       // Ensure dropdown stays visible
       dropdown.style.display = 'block';
 
@@ -904,10 +1015,16 @@ function list(_this) {
     return dropdown;
 
     async function callback(e, selectedOption) {
-      // Set the cell value to the selected option
-      cell.setValue(selectedOption.title, true);
+      const value = selectedOption.option;
 
-      _this.toolbar.save_edits.btn.disabled = false;
+      if (value === cell.getValue()) return cancel();
+
+      // Set the cell value to the selected option
+      if (success(value) !== true) return;
+
+      if (saveBtn) {
+        saveBtn.disabled = false;
+      }
 
       cell.getElement().classList.add('tabulator-edited');
     }
@@ -1577,248 +1694,248 @@ The method will save the edited fields to the database.
 @property {Object} toolbar.save_edits The save_edits object that contains the save parameters.
 @property {Object} toolbar.save_edits.dependents_layers The dependent layers of the dataview, that should be reloaded after saving the data. These may be layers on the mapview, or layers defined in an infoj entry.
 */
-function saveOnClick(e, _this) {
+async function saveOnClick(e, _this) {
   const saveParams = _this.toolbar.save_edits;
-  let saveTable = saveParams.table;
-  saveTable ??= _this.layer.table;
+  const saveTable = saveParams.table ?? _this.layer?.table;
+  const saveBtn = e?.target || getSaveButton(_this);
 
-  // Disable the save button
-  e.target.disabled = true;
+  // Disable the save button while saving
+  if (saveBtn) saveBtn.disabled = true;
 
-  const edited_fields = document.querySelectorAll('.tabulator-edited');
+  const editedCells = _this.Tabulator.getEditedCells();
 
-  //Deactivate save button if nothing was edited
-  if (edited_fields.length === 0) {
-    e.target.disabled = true;
+  // Deactivate save button if nothing was edited
+  if (!editedCells.length) return;
+
+  const baseLocationId = _this.location?.id ?? mapp.hooks?.current?.id;
+  const useRowId =
+    !saveParams.save_map &&
+    (saveTable !== _this.layer?.table || Boolean(saveParams.id));
+
+  // Edited cells which can not be saved without a record ID.
+  let failedCount = 0;
+
+  // Map<recordId, { id, body, cells, rowData }>
+  const records = new Map();
+
+  if (saveParams.save_map) {
+    const rows = _this.Tabulator?.getRows?.() || [];
+    const rowBody = {};
+    rows.forEach((row) => {
+      const rowData = row.getData();
+      const keys = Object.keys(rowData);
+      const headerKey = keys[0];
+
+      for (const key of keys) {
+        if (key && Object.hasOwn(saveParams.save_map, rowData[headerKey])) {
+          const mapped = saveParams.save_map[rowData[headerKey]];
+          const realField = typeof mapped === 'string' ? mapped : mapped?.field;
+          if (!realField) continue;
+
+          // Build up body for if the pivoted table is from a json field
+          if (saveParams.save_json?.table_fields?.includes(realField)) {
+            rowBody[saveParams.save_json.field] ??= {};
+            rowBody[saveParams.save_json.field][realField] = rowData[key];
+          } else {
+            rowBody[realField] = rowData[key];
+          }
+        }
+      }
+    });
+
+    if (baseLocationId !== undefined && baseLocationId !== null) {
+      const recordKey = String(baseLocationId);
+      const body = saveParams.save_json
+        ? { [saveParams.save_json.field]: { jsonb: rowBody } }
+        : rowBody;
+      records.set(recordKey, {
+        id: recordKey,
+        body,
+        cells: editedCells.map((cell) => ({ cell, value: cell.getValue() })),
+        rowData: null,
+      });
+    } else {
+      failedCount++;
+    }
+  } else {
+    const idField =
+      findColumn(_this.table?.columns, saveParams.id)?.field || saveParams.id;
+
+    for (const cell of editedCells) {
+      const field = cell.getField();
+      const value = cell.getValue();
+      const rowData = cell.getRow().getData();
+      const recordId = useRowId ? rowData[idField] : baseLocationId;
+
+      if (recordId === undefined || recordId === null || recordId === '') {
+        failedCount++;
+        continue;
+      }
+
+      const recordKey = String(recordId);
+
+      if (!records.has(recordKey)) {
+        records.set(recordKey, { id: recordKey, body: {}, cells: [], rowData });
+      }
+
+      const record = records.get(recordKey);
+      record.cells.push({ cell, value });
+
+      // Save field to a json field in the db or regular field
+      if (saveParams.save_json?.table_fields?.includes(field)) {
+        const field_key = saveParams.save_json.field;
+        record.body[field_key] ??= { jsonb: {} };
+        record.body[field_key].jsonb[field_key] ??= {};
+        record.body[field_key].jsonb[field_key][field] = value;
+      } else {
+        record.body[field] = value;
+      }
+    }
+  }
+
+  const localeKey =
+    _this.layer?.mapview?.locale?.key ?? mapp.hooks?.current?.locale;
+  const layerKey =
+    _this.layer?.params?.layer_template ??
+    _this.layer?.key ??
+    mapp.hooks?.current?.layer;
+  const baseQueryParams = saveParams.query_params || {};
+  const host = _this.host || mapp.host;
+
+  const requests = [];
+  for (const record of records.values()) {
+    const requestQueryParams = {
+      locale: localeKey,
+      layer: layerKey,
+      table: saveTable,
+      ...baseQueryParams,
+      template:
+        baseQueryParams.template ?? saveParams.query ?? 'location_update',
+    };
+
+    if (Array.isArray(saveParams.params)) {
+      const idField = saveParams.id;
+      const sourceRow =
+        record.rowData ||
+        (idField && Array.isArray(_this.data)
+          ? _this.data.find((row) => String(row?.[idField]) === record.id)
+          : undefined);
+
+      saveParams.params.forEach((param) => {
+        if (sourceRow && Object.hasOwn(sourceRow, param)) {
+          requestQueryParams[param] = sourceRow[param];
+        }
+      });
+    }
+
+    requestQueryParams.id = record.id;
+
+    requests.push({
+      record,
+      params: mapp.utils.paramString(requestQueryParams),
+    });
+  }
+
+  const results = await Promise.all(
+    requests.map(async (req) => {
+      try {
+        const response = await mapp.utils.xhr({
+          method: 'POST',
+          url: `${host}/api/query?${req.params}`,
+          body: JSON.stringify(req.record.body),
+        });
+
+        if (response instanceof Error) {
+          return { req, ok: false, error: response };
+        }
+
+        return { req, ok: true, response };
+      } catch (error) {
+        return { req, ok: false, error };
+      }
+    })
+  );
+
+  for (const result of results) {
+    if (result.ok) {
+      for (const { cell, value } of result.req.record.cells) {
+        // The cell may have been edited again while saving.
+        if (cell.getValue() !== value) continue;
+        cell.clearEdited();
+        cell.getElement().classList.remove('tabulator-edited');
+      }
+    } else {
+      failedCount += 1;
+      console.error(result.error);
+    }
+  }
+
+  if (saveBtn) saveBtn.disabled = !hasTableEdits(_this);
+
+  if (failedCount > 0) {
+    mapp.ui.elements.alert({ text: mapp.dictionary.location_update_failed });
+
+    // The layer must show the records which have been saved.
+    if (results.some((result) => result.ok)) _this.layer?.reload?.();
     return;
   }
 
-  let updateBody = {};
-  for (const node of edited_fields) {
-    //Build up body for storing pivotted data
-    if (saveParams.save_map) {
-      const rows = _this.Tabulator.getRows();
+  typeof _this.layer?.reload === 'function' && _this.layer.reload();
 
-      const rowBody = {};
-      rows.forEach((row) => {
-        const rowData = row.getData();
+  _this.location?.view?.dispatchEvent(new Event('updateInfo'));
 
-        const keys = Object.keys(rowData);
-        const headerKeys = keys[0];
+  if (Array.isArray(_this.toolbar.save_edits.dependents_layers)) {
+    _this.toolbar.save_edits.dependents_layers.forEach((layer) => {
+      const mapview_layer = _this.layer?.mapview?.layers?.[layer];
 
-        for (const key of keys) {
-          if (
-            key &&
-            Object.keys(saveParams.save_map).includes(rowData[headerKeys])
-          ) {
-            const realField = saveParams.save_map[rowData[headerKeys]];
-
-            //Build up body for if the pivoted table is from a json field
-            if (saveParams.save_json?.table_fields.includes(realField)) {
-              rowBody[saveParams.save_json.field] ??= {};
-              rowBody[saveParams.save_json.field][realField] = rowData[key];
-            } else {
-              rowBody[realField] = rowData[key];
-            }
-          }
-        }
-      });
-
-      updateBody[_this.location.id] ??= {};
-      updateBody[_this.location.id] = rowBody;
-
-      if (saveParams.save_json) {
-        updateBody[_this.location.id] = {};
-        updateBody[_this.location.id][saveParams.save_json.field] = {
-          jsonb: rowBody,
-        };
+      if (mapview_layer) {
+        mapview_layer.reload();
+        return;
       }
-    } else {
-      //Save field to regular field in the db
-      const column = _this.table.columns.find(
-        (entry) => entry.field === node.attributes['tabulator-field'].value
+
+      // It may be an infoj layer
+      const infoj_layer = _this.layer?.infoj?.find(
+        (entry) => entry.key === layer
       );
 
-      _this.location ??= { id: mapp.hooks.current.id };
-      if (saveTable !== _this.layer.table) {
-        const id_field = _this.table.columns.find(
-          (column) => column.field === saveParams.id
-        ).field;
-        _this.location.id = node.parentElement.querySelector(
-          `[tabulator-field=${id_field}`
-        ).innerHTML;
+      // Return without a layer to reload.
+      if (!infoj_layer) return;
+
+      // Add the mapview to the infoj layer
+      infoj_layer.mapview = _this.layer.mapview;
+
+      // Ensure display true.
+      infoj_layer.display = true;
+
+      // Add the location to the infoj layer
+      infoj_layer.location = _this.location;
+
+      if (
+        _this.layer.mapview.Map.getLayers().getArray().includes(infoj_layer.L)
+      ) {
+        // Remove the layer from the map
+        _this.layer.mapview.Map.removeLayer(infoj_layer.L);
       }
 
-      const value = undoFormatting(column, node.innerHTML);
-
-      updateBody[_this.location.id] ??= {};
-      updateBody[_this.location.id][column.field] = value;
-
-      //Save Field to a json field in the db
-      if (saveParams.save_json?.table_fields.includes(column.field)) {
-        updateBody[_this.location.id] = Object.keys(
-          updateBody[_this.location.id]
-        )
-          .filter((key) => key !== column.field)
-          .reduce((obj, key) => {
-            obj[key] = updateBody[_this.location.id][key];
-            return obj;
-          }, {});
-
-        updateBody ??= {};
-        updateBody[_this.location.id] ??= {};
-
-        const field_key = saveParams.save_json.field;
-        updateBody[_this.location.id][saveParams.save_json.field] ??= {
-          jsonb: {},
-        };
-
-        updateBody[_this.location.id][saveParams.save_json.field]['jsonb'][
-          field_key
-        ] ??= {};
-
-        updateBody[_this.location.id][saveParams.save_json.field]['jsonb'][
-          field_key
-        ][column.field] = value;
+      // If features are present, clear them and reload the layer
+      if (infoj_layer.features) {
+        delete infoj_layer.features;
       }
-    }
-  }
 
-  const promises = [];
-  //Built up object looks like: `{<id>:<data>}` loop over this and make promises for each one.
-  for (const id of Object.keys(updateBody)) {
-    const body = updateBody[id];
+      // Rebuild the infoj location entry
+      mapp.ui.locations.entries[infoj_layer.type](infoj_layer);
 
-    _this.layer.mapview ??= { locale: {} };
-    _this.layer.mapview.locale.key ??= mapp.hooks.current.locale;
-    _this.layer.key ??= mapp.hooks.current.layer;
-
-    // Build the query string
-    saveParams.query_params ??= {};
-
-    saveParams.query_params.template ??= saveParams.query;
-
-    saveParams.query_params.template ??= 'location_update';
-
-    saveParams.params ??= [];
-
-    saveParams?.params?.forEach((param) => {
-      saveParams.query_params[param] = _this.data.find(
-        (row) => row[saveParams.id].toString() === _this.location.id.toString()
-      )[param];
+      // This is not good practice, we should remove it asap
+      console.warn(
+        `Reloading infoj layer: ${infoj_layer.key}. This method is deprecated in v4.12+.`
+      );
     });
-
-    // Build the query string
-    saveParams.query_params = {
-      ...{
-        locale: _this.layer.mapview?.locale.key,
-        layer: _this.layer.key,
-        table: saveTable,
-      },
-      ...saveParams.query_params,
-    };
-
-    saveParams.query_params.id = id;
-
-    const params = mapp.utils.paramString(saveParams.query_params);
-
-    promises.push(
-      mapp.utils.xhr({
-        method: 'POST',
-        url: `${mapp.host}/api/query?${params}`,
-        body: JSON.stringify(body),
-      })
-    );
   }
 
-  //Await promises and refresh the layer, location and table.
-  Promise.all(promises).then(() => {
-    typeof _this.layer.reload === 'function' && _this.layer.reload();
+  // The update would replace a cell which has been edited while saving.
+  if (hasTableEdits(_this)) return;
 
-    // Its possible you have updated a row with a different ID to the location ID
-    // (the table might be related to the location but not the same)
-    // In this case we need to reload the layer with the location ID originally, not the ID from the row.
-    const hook_id = _this.location.hook.replace(
-      `${_this.location.layer.key}!`,
-      ''
-    );
-
-    if (_this.location.id !== hook_id) {
-      _this.location.id = hook_id;
-    }
-
-    _this?.location.view?.dispatchEvent(new Event('updateInfo'));
-
-    if (Array.isArray(_this.toolbar.save_edits.dependents_layers)) {
-      _this.toolbar.save_edits.dependents_layers.forEach((layer) => {
-        const mapview_layer = _this.layer.mapview.layers[layer];
-
-        if (mapview_layer) {
-          mapview_layer.reload();
-          return;
-        }
-
-        // It may be an infoj layer
-        const infoj_layer = _this.layer.infoj.find(
-          (entry) => entry.key === layer
-        );
-
-        // Return without a layer to reload.
-        if (!infoj_layer) return;
-
-        // Add the mapview to the infoj layer
-        infoj_layer.mapview = _this.layer.mapview;
-
-        // Ensure display true.
-        infoj_layer.display = true;
-
-        // Add the location to the infoj layer
-        infoj_layer.location = _this.location;
-
-        if (
-          _this.layer.mapview.Map.getLayers().getArray().includes(infoj_layer.L)
-        ) {
-          // Remove the layer from the map
-          _this.layer.mapview.Map.removeLayer(infoj_layer.L);
-        }
-
-        // If features are present, clear them and reload the layer
-        if (infoj_layer.features) {
-          delete infoj_layer.features;
-        }
-
-        // Rebuild the infoj location entry
-        mapp.ui.locations.entries[infoj_layer.type](infoj_layer);
-
-        // This is not good practice, we should remove it asap
-        console.warn(
-          `Reloading infoj layer: ${infoj_layer.key}. This method is deprecated in v4.12+.`
-        );
-      });
-    }
-    _this.update();
-  });
-}
-
-/**
-@function undoFormatting
-@description
-Remove integer field formatting on save edits.
-@param {Object} entry The column the data is from
-@returns {Integer} The unformatted version of the number displayed in the tbale
-*/
-function undoFormatting(entry, value) {
-  if (!entry.formatter) return value;
-
-  if (entry.formatter === 'money') {
-    entry.formatterParams ??= {};
-    entry.formatterParams.locale = 'GB';
-  }
-
-  return mapp.utils.unformatStringValue({
-    ...entry,
-    ...{ stringValue: value },
-  });
+  typeof _this.update === 'function' && _this.update();
 }
 
 /**
