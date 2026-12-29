@@ -18,7 +18,7 @@
       "accessToken": "pk.eyJ1IjoiZGJhdXN6dXMiLCJhIjoiY2tqMXBtdnp6MGxpbDJ6cDh1eXQzZ2tlcCJ9.u5fDJVun8BTbnjGOqmrW8Q",
       "attribution": {
         "© Mapbox": "https://www.mapbox.com/about/maps",
-        "© OpenStreetMap": "http://www.openstreetmap.org/copyright"
+        "© OpenStreetMap": "https://www.openstreetmap.org/copyright"
       }
     },
     "mapbox_label": {
@@ -31,7 +31,7 @@
       "zIndex": 99,
       "attribution": {
         "© Mapbox": "https://www.mapbox.com/about/maps",
-        "© OpenStreetMap": "http://www.openstreetmap.org/copyright"
+        "© OpenStreetMap": "https://www.openstreetmap.org/copyright"
       }
     },
     "osm": {

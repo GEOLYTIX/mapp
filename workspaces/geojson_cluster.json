@@ -21,7 +21,7 @@
           "format": "tiles",
           "URI": "https://{a-c}.tile.openstreetmap.org/{z}/{x}/{y}.png",
           "attribution": {
-            "© OpenStreetMap": "http://www.openstreetmap.org/copyright"
+            "© OpenStreetMap": "https://www.openstreetmap.org/copyright"
           }
         },
         "retail_points": {
@@ -117,8 +117,10 @@
               "strokeWidth": 3
             },
             "default": {
-              "type": "dot",
-              "fillColor": "#006666"
+              "icon": {
+                "type": "dot",
+                "fillColor": "#006666"
+              }
             },
             "highlight": {
               "scale": 1.3

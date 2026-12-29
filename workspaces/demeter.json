@@ -45,7 +45,7 @@
                     "format": "tiles",
                     "URI": "https://{a-c}.tile.openstreetmap.org/{z}/{x}/{y}.png",
                     "attribution": {
-                        "© OpenStreetMap": "http://www.openstreetmap.org/copyright"
+                        "© OpenStreetMap": "https://www.openstreetmap.org/copyright"
                     }
                 },
                 "mapbox_base": {
@@ -56,7 +56,7 @@
                     "accessToken": "pk.eyJ1IjoiZGJhdXN6dXMiLCJhIjoiY2xkMDl4OXAxMGRxYzNucGh5aG85M3p3NiJ9.A-Gyi1hmhfvTK-PVi2sLIw",
                     "attribution": {
                         "© Mapbox": "https://www.mapbox.com/about/maps",
-                        "© OpenStreetMap": "http://www.openstreetmap.org/copyright"
+                        "© OpenStreetMap": "https://www.openstreetmap.org/copyright"
                     }
                 },
                 "mapbox_satellite": {
@@ -67,7 +67,7 @@
                     "accessToken": "pk.eyJ1IjoiZGJhdXN6dXMiLCJhIjoiY2xkMDl4OXAxMGRxYzNucGh5aG85M3p3NiJ9.A-Gyi1hmhfvTK-PVi2sLIw",
                     "attribution": {
                         "© Mapbox": "https://www.mapbox.com/about/maps",
-                        "© OpenStreetMap": "http://www.openstreetmap.org/copyright"
+                        "© OpenStreetMap": "https://www.openstreetmap.org/copyright"
                     }
                 },
                 "mapbox_ortho": {
@@ -79,7 +79,7 @@
                     "accessToken": "pk.eyJ1IjoiZGJhdXN6dXMiLCJhIjoiY2xkMDl4OXAxMGRxYzNucGh5aG85M3p3NiJ9.A-Gyi1hmhfvTK-PVi2sLIw",
                     "attribution": {
                         "© Mapbox": "https://www.mapbox.com/about/maps",
-                        "© OpenStreetMap": "http://www.openstreetmap.org/copyright"
+                        "© OpenStreetMap": "https://www.openstreetmap.org/copyright"
                     }
                 },
                 "google_roads": {
@@ -102,7 +102,7 @@
                     "proxy": true,
                     "attribution": {
                         "© Here": "https://www.here.com/",
-                        "© OpenStreetMap": "http://www.openstreetmap.org/copyright"
+                        "© OpenStreetMap": "https://www.openstreetmap.org/copyright"
                     }
                 },
                 "mapbox_label": {
@@ -114,7 +114,7 @@
                     "accessToken": "pk.eyJ1IjoiZGJhdXN6dXMiLCJhIjoiY2xkMDl4OXAxMGRxYzNucGh5aG85M3p3NiJ9.A-Gyi1hmhfvTK-PVi2sLIw",
                     "attribution": {
                         "© Mapbox": "https://www.mapbox.com/about/maps",
-                        "© OpenStreetMap": "http://www.openstreetmap.org/copyright"
+                        "© OpenStreetMap": "https://www.openstreetmap.org/copyright"
                     }
                 },
                 "scratch_edit": {
