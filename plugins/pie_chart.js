@@ -90,31 +90,33 @@ mapp.layer.themes.pie_chart = (theme, feature) => {
   const fieldNames = fieldConfigs.map((f) => f?.field).filter(Boolean);
   const segments = theme.segments || theme.style?.segments || [];
 
-  // If its a cluster, average the requested finite numeric properties of the features
+  // If its a cluster, average the numeric properties of the features
   // This is so we can create a pie chart from the cluster
   if (feature.properties?.features?.length > 1) {
-    const count = feature.properties.features.length;
+    const values = Object.fromEntries(fieldNames.map((field) => [field, []]));
 
-    fieldNames.forEach((key) => {
-      let sum = 0;
-      let validCount = 0;
+    for (const clusterFeature of feature.properties.features) {
+      const properties = clusterFeature.getProperties();
 
-      feature.properties.features.forEach((clusterFeature) => {
-        const rawProps = clusterFeature.getProperties?.() || {};
-        const clusterFeatureProperties =
-          rawProps.properties && typeof rawProps.properties === 'object'
-            ? rawProps.properties
-            : rawProps;
+      for (const [key, value] of Object.entries(
+        properties.properties || properties,
+      )) {
+        // Missing values must not be counted as zero.
+        const number = Number.parseFloat(value);
 
-        const val = Number(clusterFeatureProperties?.[key]);
-        if (Number.isFinite(val)) {
-          sum += val;
-          validCount++;
-        }
-      });
+        // The average ID would identify a different feature.
+        if (key === 'id' || !Number.isFinite(number)) continue;
 
-      feature.properties[key] = validCount ? sum / count : 0;
-    });
+        values[key] ??= [];
+        values[key].push(number);
+      }
+    }
+
+    for (const [key, numbers] of Object.entries(values)) {
+      feature.properties[key] = numbers.length
+        ? numbers.reduce((sum, number) => sum + number, 0) / numbers.length
+        : 0;
+    }
 
     delete feature.properties.count;
   }

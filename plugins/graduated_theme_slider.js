@@ -156,6 +156,8 @@ mapp.ui.layers.legends.graduated = (layer) => {
     return layer.style.legend;
   }
 
+  const theme = layer.style.theme;
+
   let loopInterval;
   let styleTimeout;
 
@@ -163,6 +165,7 @@ mapp.ui.layers.legends.graduated = (layer) => {
     if (loopInterval) {
       clearInterval(loopInterval);
       loopInterval = undefined;
+      loop_chkbox.querySelector('input').checked = false;
     }
     if (styleTimeout) {
       clearTimeout(styleTimeout);
@@ -192,8 +195,13 @@ mapp.ui.layers.legends.graduated = (layer) => {
         clearInterval(loopInterval);
 
         loopInterval = setInterval(() => {
-          const next = (Number.parseInt(slider.value, 10) + 1) % (maxIndex + 1);
-          slider.value = String(next);
+          // Another theme has been selected.
+          if (layer.style.theme !== theme) return stopPlayback();
+
+          const current = Number.parseInt(slider.value, 10);
+          slider.value = Number.isFinite(current)
+            ? (current + 1) % (maxIndex + 1)
+            : 0;
           slider.dispatchEvent(new Event('input'));
         }, 800);
       } else {

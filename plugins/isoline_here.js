@@ -511,7 +511,10 @@ async function showLayerFeatures() {
   this.display = true;
 
   const chkbox = this.chkbox?.querySelector('input');
-  if (chkbox) chkbox.checked = true;
+  if (chkbox) {
+    chkbox.checked = true;
+    chkbox.disabled = false;
+  }
 
   if (!this.features?.length && this.api) {
     this.blocking && this.location.view?.classList.add('disabled');
@@ -519,56 +522,48 @@ async function showLayerFeatures() {
     if (this.blocking) return;
     if (!this.features?.length) {
       this.disabled = true;
+      if (chkbox) {
+        chkbox.checked = false;
+        chkbox.disabled = true;
+      }
       return;
     }
+
+    // The entry has been hidden or the location removed while waiting.
+    if (!this.display || !this.location.remove) return;
   }
 
   if (!this.features?.length) return;
 
   const mapview = this.location.layer.mapview;
 
-  if (mapview?.Map?.addLayer && globalThis.ol?.format?.GeoJSON) {
-    const format = new ol.format.GeoJSON();
-    const olFeatures = format.readFeatures(
-      {
-        type: 'FeatureCollection',
-        features: this.features,
-      },
-      {
-        dataProjection: `EPSG:${this.srid || this.location.layer.srid || '3857'}`,
-        featureProjection: `EPSG:${mapview.srid || '3857'}`,
-      },
-    );
+  const format = new ol.format.GeoJSON();
+  const olFeatures = format.readFeatures(
+    {
+      type: 'FeatureCollection',
+      features: this.features,
+    },
+    {
+      dataProjection: `EPSG:${this.srid || this.location.layer.srid || '3857'}`,
+      featureProjection: `EPSG:${mapview.srid || '3857'}`,
+    },
+  );
 
-    let style = this.Style || mapp.utils.style(this.style);
-    if (this.style?.theme && mapp.layer?.featureStyle) {
-      mapp.layer.styleParser?.(this);
-      style = mapp.layer.featureStyle(this);
-    }
-
-    this.L = new ol.layer.Vector({
-      source: new ol.source.Vector({ features: olFeatures }),
-      style,
-      zIndex: this.zIndex,
-    });
-
-    mapview.Map.addLayer(this.L);
-  } else if (typeof mapview?.geometry === 'function') {
-    this.L = mapview.geometry({
-      ...this,
-      geometry:
-        this.features.length > 1
-          ? {
-              type: 'GeometryCollection',
-              geometries: this.features.map((f) => f.geometry),
-            }
-          : this.features[0].geometry,
-    });
+  let style = this.Style || mapp.utils.style(this.style);
+  if (this.style?.theme && mapp.layer?.featureStyle) {
+    mapp.layer.styleParser?.(this);
+    style = mapp.layer.featureStyle(this);
   }
 
-  if (this.L) {
-    this.location.Layers.push(this);
-  }
+  this.L = new ol.layer.Vector({
+    source: new ol.source.Vector({ features: olFeatures }),
+    style,
+    zIndex: this.zIndex,
+  });
+
+  mapview.Map.addLayer(this.L);
+
+  this.location.Layers.push(this);
 }
 
 /**
@@ -655,18 +650,14 @@ async function entry_api(entry = this) {
         entry.disabled = true;
 
         // Update the label to say the isoline could not be created.
-        if (
-          !String(entry.label || '').startsWith(
-            mapp.dictionary.failed_to_generate_isoline,
-          )
-        ) {
-          entry.label = `${mapp.dictionary.failed_to_generate_isoline} ${entry.label}`;
-        }
+        entry._label ??= entry.label;
+        entry.label = `${mapp.dictionary.failed_to_generate_isoline} ${entry._label}`;
 
         return;
       }
 
       delete entry.error;
+      entry.label = entry._label ?? entry.label;
 
       // Create features for layer type entry
       if (entry.layer) {
@@ -705,7 +696,7 @@ async function entry_api(entry = this) {
 
         // Create geometry value
       } else {
-        const polygons = decodePolylines(response.isolines, entry.srid);
+        const polygons = decodePolylines(largestIsoline(response.isolines), entry.srid);
 
         if (!polygons.length) {
           entry.display = false;
@@ -734,7 +725,9 @@ async function entry_api(entry = this) {
               mapp.utils.paramString({
                 template: 'location_update',
                 locale: entry.location.layer.mapview.locale.key,
-                layer: entry.location.layer.key,
+                layer:
+                  entry.location.layer.params?.layer_template ||
+                  entry.location.layer.key,
                 table: entry.location.table,
                 id: entry.location.id,
               }),
@@ -753,6 +746,22 @@ async function entry_api(entry = this) {
         entry.location.view?.dispatchEvent(new Event('render'));
       }
     });
+}
+
+/**
+@function largestIsoline
+@description
+The isolines of multiple ranges overlap. A single geometry can only be created from the largest range.
+
+@param {Array} isolines
+@returns {Array} An array with the isoline for the largest range.
+*/
+function largestIsoline(isolines) {
+  return [
+    isolines.reduce((largest, isoline) =>
+      isoline.range?.value > largest.range?.value ? isoline : largest,
+    ),
+  ];
 }
 
 mapp.ui.elements.isoline_here = {
@@ -1211,7 +1220,7 @@ function geometryFunction(coordinates, layer) {
       layer.mapview.Map.getTargetElement().style.cursor = 'crosshair';
 
       // If no response.isolines or response.isolines is empty array
-      if (!response.isolines?.length) {
+      if (!response?.isolines?.length) {
         console.warn(response);
         layer.mapview.interaction.finish();
         mapp.ui.elements.alert({
@@ -1221,7 +1230,7 @@ function geometryFunction(coordinates, layer) {
         return;
       }
 
-      const polygons = decodePolylines(response.isolines, layer.srid);
+      const polygons = decodePolylines(largestIsoline(response.isolines), layer.srid);
 
       if (!polygons.length) {
         layer.mapview.interaction.finish();

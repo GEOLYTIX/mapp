@@ -89,7 +89,7 @@ function clusterPanel(layer) {
   }
 
   // Check if layer clustering settings have distance defined and cluster_panel distance is enabled
-  if (typeof layer.cluster.distance === 'number') {
+  if (Number.isFinite(Number.parseInt(layer.cluster.distance, 10))) {
     const min = layer.cluster.minDistance ?? 0;
     const max = layer.cluster.maxDistance ?? 100;
 
@@ -122,10 +122,7 @@ function clusterPanel(layer) {
   }
 
   // Check if layer clustering settings have resolution defined and cluster_panel resolution is enabled
-  if (
-    typeof layer.cluster.resolution === 'number' &&
-    layer.cluster.resolution > 0
-  ) {
+  if (Number.parseFloat(layer.cluster.resolution) > 0) {
     // Push a slider element for adjusting cluster resolution
     elements.push(
       mapp.ui.elements.slider({

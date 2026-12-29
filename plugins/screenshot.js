@@ -47,6 +47,9 @@ mapp.plugins.screenshot = (options, mapview) => {
     <span class="material-symbols-outlined">add_a_photo`);
 };
 
+// The URL of an open screenshot must remain available until the next screenshot is taken.
+let screenshotUrl;
+
 /**
 mapp.utils.screenshot(mapview) will create a screenshot from the mapview target element.
 @function screenshot
@@ -65,31 +68,22 @@ mapp.utils.screenshot = (mapview) => {
         return;
       }
 
-      const blobUrl = URL.createObjectURL(blob);
-      const popup = window.open(blobUrl, '_blank');
+      if (screenshotUrl) URL.revokeObjectURL(screenshotUrl);
+
+      screenshotUrl = URL.createObjectURL(blob);
+      const popup = window.open(screenshotUrl, '_blank');
 
       if (!popup) {
         // Fallback to a download link when the popup is blocked.
-        document
-          .querySelector('a[data-id="mapp-screenshot-download"]')
-          ?.remove();
-
         const link = document.createElement('a');
         link.dataset.id = 'mapp-screenshot-download';
-        link.href = blobUrl;
+        link.href = screenshotUrl;
         link.download = 'screenshot.png';
         link.style.display = 'none';
         document.body.append(link);
         link.click();
-        queueMicrotask(() => URL.revokeObjectURL(blobUrl));
-        return;
+        link.remove();
       }
-
-      const revoke = () => URL.revokeObjectURL(blobUrl);
-      if (typeof popup.addEventListener === 'function') {
-        popup.addEventListener('load', revoke, { once: true });
-      }
-      setTimeout(revoke, 60000);
     })
     .catch(function (error) {
       console.error('oops, something went wrong!', error);

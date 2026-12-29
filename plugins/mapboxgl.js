@@ -77,11 +77,6 @@ mapp.layer.formats.mapboxgl = async (layer) => {
     throw err;
   }
 
-  if (!layer.Map) {
-    layer.container?.remove();
-    return;
-  }
-
   // The Maplibre Map control must resize with mapview Map targetElement.
   targetElement.addEventListener('resize', onResize);
 

@@ -422,18 +422,14 @@ async function entry_api(entry = this) {
         entry.disabled = true;
 
         // Update the label to say the isoline could not be created.
-        if (
-          !String(entry.label || '').startsWith(
-            mapp.dictionary.failed_to_generate_isoline,
-          )
-        ) {
-          entry.label = `${mapp.dictionary.failed_to_generate_isoline} ${entry.label}`;
-        }
+        entry._label ??= entry.label;
+        entry.label = `${mapp.dictionary.failed_to_generate_isoline} ${entry._label}`;
 
         return;
       }
 
       delete entry.error;
+      entry.label = entry._label ?? entry.label;
 
       // Assign feature geometry as new value, preserving holes and MultiPolygon parts.
       entry.value = transformGeometry(geometry, entry.srid);
@@ -446,7 +442,9 @@ async function entry_api(entry = this) {
             mapp.utils.paramString({
               template: 'location_update',
               locale: entry.location.layer.mapview.locale.key,
-              layer: entry.location.layer.key,
+              layer:
+                entry.location.layer.params?.layer_template ||
+                entry.location.layer.key,
               table: entry.location.table,
               id: entry.location.id,
             }),

@@ -178,6 +178,9 @@ function toast_element(onDecision) {
   el_toast.style.display = 'block';
 
   function hide_toast(e) {
+    // The decision has already been made.
+    if (el_toast.classList.contains('before-remove')) return;
+
     const choice = e.currentTarget?.value ?? e.target?.value;
     onDecision?.(choice);
 

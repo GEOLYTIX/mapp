@@ -32,7 +32,7 @@ The plugins method will be called with matching key in the locale.
 The method appends the layer-search-input to the #layers element in the _default view.
 @function layer_searchbox
 */
-mapp.plugins.layer_searchbox = (options) => {
+mapp.plugins.layer_searchbox = () => {
   const input = mapp.utils.html.node`
     <input
       name="layer-search-input"
@@ -41,27 +41,20 @@ mapp.plugins.layer_searchbox = (options) => {
       oninput=${oninput}
       autocomplete="off"/>`;
 
-  function mount(layersEl) {
-    if (!layersEl) return false;
-    if (layersEl.querySelector('input[name="layer-search-input"]')) return true;
-    layersEl.prepend(input);
-    return true;
+  function mount() {
+    const layers = document.getElementById('layers');
+    layers?.prepend(input);
+    return Boolean(layers);
   }
 
-  const layersEl = options?.target || document.getElementById('layers');
+  if (!mount()) {
+    // The #layers element may be added after the plugins have been loaded.
+    const observer = new MutationObserver(() => mount() && observer.disconnect());
 
-  if (!mount(layersEl) && typeof MutationObserver !== 'undefined') {
-    const observer = new MutationObserver(() => {
-      const target = document.getElementById('layers');
-      if (mount(target)) {
-        observer.disconnect();
-      }
-    });
+    observer.observe(document.body, { childList: true, subtree: true });
 
-    const root = document.body || document.documentElement;
-    if (root) {
-      observer.observe(root, { childList: true, subtree: true });
-    }
+    // A view may not have a #layers element.
+    setTimeout(() => observer.disconnect(), 30000);
   }
 
   /**
