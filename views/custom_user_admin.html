@@ -479,6 +479,9 @@
 
           const row = cell.getRow();
 
+          // The host approves an account which is verified.
+          if (field === 'verified' && confirmedValue) row.update({ approved: true });
+
           row.reformat();
         } catch (err) {
           console.error(err);
@@ -578,11 +581,21 @@
 
       xhr.open('GET', req)
       xhr.setRequestHeader('Content-Type', 'application/json')
-      xhr.responseType = 'json'
 
       xhr.onload = e => {
         if (e.target.status >= 300) return reject({ err: e.target.status })
-        resolve(e.target.response || {})
+
+        const text = e.target.response
+
+        // The host responds with a login page if the account is no longer authorized.
+        if (/^\s*</.test(text)) return reject({ err: 'login_required' })
+
+        try {
+          resolve(JSON.parse(text) || {})
+        } catch {
+          // Updates are acknowledged with a text message.
+          resolve({})
+        }
       }
 
       xhr.onerror = () => reject({ err: 'network_error' })
