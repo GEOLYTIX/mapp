@@ -717,6 +717,9 @@ async function entry_api(entry = this) {
           };
         }
 
+        // The layer must be reloaded when the location is closed.
+        if (entry.field) entry.location.layerStale = true;
+
         entry.field &&
           (await mapp.utils.xhr({
             method: 'POST',

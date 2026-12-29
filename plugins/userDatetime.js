@@ -121,6 +121,9 @@ async function updateCallback() {
     .filter((_entry) => Object.hasOwn(newValues, _entry.field))
     .forEach((_entry) => (_entry.value = newValues[_entry.field]));
 
+  // The layer must be reloaded when the location is closed.
+  entry.location.layerStale = true;
+
   // Refresh the location.
   entry.location.view?.dispatchEvent(new Event('updateInfo'));
 }
