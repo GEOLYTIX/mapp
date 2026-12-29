@@ -47,12 +47,6 @@ assert.equal(
   false,
   'Unloaded screenshot plugin should not be listed in geotam/workspace.json syncPlugins',
 );
-assert.ok(
-  syncPlugins.indexOf('tabulator') !== -1 &&
-    syncPlugins.indexOf('toolbar_queryparams') > syncPlugins.indexOf('tabulator'),
-  'toolbar_queryparams must follow tabulator in syncPlugins',
-);
-
 const flood = JSON.parse(fs.readFileSync('geotam/flood_impact.json', 'utf8'));
 const floodDv = flood.infoj.find((e) => e.query === 'flood_impact_query');
 assert.ok(floodDv?.toolbar?.flood_queryparams, 'flood_impact.json should use dedicated flood_queryparams toolbar key');

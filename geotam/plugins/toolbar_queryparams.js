@@ -9,23 +9,14 @@ const MIN_DAYS = 0;
 const MAX_DAYS = 31;
 const DEFAULT_DAYS = 10;
 
-function registerToolbar() {
-    mapp.ui.utils.tabulator ??= {
-        toolbar: {},
-        formatter: {}
-    };
-    mapp.ui.utils.tabulator.toolbar ??= {};
+mapp.ui.utils.tabulator ??= {
+    toolbar: {},
+    formatter: {}
+};
 
-    Object.assign(mapp.ui.utils.tabulator.toolbar, {
-        flood_queryparams: queryparams,
-        queryparams
-    });
-}
-
-registerToolbar();
-
-mapp.plugins ??= {};
-mapp.plugins.toolbar_queryparams = registerToolbar;
+// The queryparams key is used by the generic tabulator toolbar.
+mapp.ui.utils.tabulator.toolbar ??= {};
+mapp.ui.utils.tabulator.toolbar.flood_queryparams = queryparams;
 
 function parseValidDays(value) {
     if (typeof value === 'number') {
@@ -76,7 +67,6 @@ function queryparams(dataview) {
       <button
         class="flat wide bold primary-colour"
         onclick=${() => {
-            if (saveBtn.disabled) return;
             dataview.update();
         }}>Save</button>`;
 
@@ -103,7 +93,8 @@ function queryparams(dataview) {
     // Return a dropdown to select the month
     const dropdown = mapp.ui.elements.dropdown({
         label: 'Select the Month',
-        entries: options,
+        // The dropdown stores the selection in the entries.
+        entries: options.map(option => ({ ...option })),
         // Set the default value to the value of the query parameter (note jan = January, feb = February, etc.)
         placeholder: selectedMonth.title,
         callback: (e, entry) => {

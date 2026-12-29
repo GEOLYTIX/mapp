@@ -10,7 +10,7 @@ LOCATION_RAW AS (
         (elem->>'month')::date AS month_date,
         NULLIF(elem->>'yoy', '')::numeric AS yoy
     FROM TARGET_RP r
-    CROSS JOIN LATERAL jsonb_array_elements(COALESCE(r.json_array::jsonb, '[]'::jsonb)) AS elem
+    CROSS JOIN LATERAL jsonb_array_elements(COALESCE(NULLIF(r.json_array::jsonb, 'null'), '[]')) AS elem
     WHERE NULLIF(elem->>'month', '') IS NOT NULL
     ORDER BY (elem->>'month')::date
 ),
@@ -22,7 +22,7 @@ REGION_RAW AS (
     FROM TARGET_RP r
     INNER JOIN geodata.uk_glx_geodata_retail_place_footfall_tracker_aggregate a
         ON a.agg_value = r.gor
-    CROSS JOIN LATERAL jsonb_array_elements(COALESCE(a.json_array::jsonb, '[]'::jsonb)) AS elem
+    CROSS JOIN LATERAL jsonb_array_elements(COALESCE(NULLIF(a.json_array::jsonb, 'null'), '[]')) AS elem
     WHERE NULLIF(elem->>'month', '') IS NOT NULL
     ORDER BY (elem->>'month')::date
 ),
@@ -34,7 +34,7 @@ RP_TYPE_RAW AS (
     FROM TARGET_RP r
     INNER JOIN geodata.uk_glx_geodata_retail_place_footfall_tracker_aggregate a
         ON a.agg_value = r.type
-    CROSS JOIN LATERAL jsonb_array_elements(COALESCE(a.json_array::jsonb, '[]'::jsonb)) AS elem
+    CROSS JOIN LATERAL jsonb_array_elements(COALESCE(NULLIF(a.json_array::jsonb, 'null'), '[]')) AS elem
     WHERE NULLIF(elem->>'month', '') IS NOT NULL
     ORDER BY (elem->>'month')::date
 ),

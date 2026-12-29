@@ -1,13 +1,13 @@
 WITH totals AS (
     SELECT
-        COALESCE(age0to17, 0)::numeric AS age0to17,
-        COALESCE(age18to19, 0)::numeric AS age18to19,
-        COALESCE(age20to24, 0)::numeric AS age20to24,
-        COALESCE(age25to29, 0)::numeric AS age25to29,
-        COALESCE(age30to44, 0)::numeric AS age30to44,
-        COALESCE(age45to59, 0)::numeric AS age45to59,
-        COALESCE(age60to74, 0)::numeric AS age60to74,
-        COALESCE(age75plus, 0)::numeric AS age75plus,
+        age0to17::numeric AS age0to17,
+        age18to19::numeric AS age18to19,
+        age20to24::numeric AS age20to24,
+        age25to29::numeric AS age25to29,
+        age30to44::numeric AS age30to44,
+        age45to59::numeric AS age45to59,
+        age60to74::numeric AS age60to74,
+        age75plus::numeric AS age75plus,
         NULLIF((COALESCE(age0to17, 0) + COALESCE(age18to19, 0) + COALESCE(age20to24, 0) + COALESCE(age25to29, 0) + COALESCE(age30to44, 0) + COALESCE(age45to59, 0) + COALESCE(age60to74, 0) + COALESCE(age75plus, 0))::numeric, 0) AS total
     FROM ${table}
     WHERE id = %{id}
@@ -23,6 +23,7 @@ x AS (
         round((age60to74 / total) * 100, 0) AS age60to74,
         round((age75plus / total) * 100, 0) AS age75plus
     FROM totals
+    WHERE total IS NOT NULL
 )
 
 SELECT

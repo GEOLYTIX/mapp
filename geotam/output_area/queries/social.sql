@@ -1,9 +1,9 @@
 WITH totals AS (
     SELECT
-        COALESCE(abhrp, 0)::numeric AS abhrp,
-        COALESCE(c1hrp, 0)::numeric AS c1hrp,
-        COALESCE(c2hrp, 0)::numeric AS c2hrp,
-        COALESCE(dehrp, 0)::numeric AS dehrp,
+        abhrp::numeric AS abhrp,
+        c1hrp::numeric AS c1hrp,
+        c2hrp::numeric AS c2hrp,
+        dehrp::numeric AS dehrp,
         NULLIF((COALESCE(abhrp, 0) + COALESCE(c1hrp, 0) + COALESCE(c2hrp, 0) + COALESCE(dehrp, 0))::numeric, 0) AS total
     FROM ${table}
     WHERE id = %{id}
@@ -15,6 +15,7 @@ x AS (
         round((c2hrp / total) * 100, 0) AS c2hrp,
         round((dehrp / total) * 100, 0) AS dehrp
     FROM totals
+    WHERE total IS NOT NULL
 )
 
 SELECT

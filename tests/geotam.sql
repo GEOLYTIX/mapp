@@ -1,7 +1,8 @@
 -- Portable PostGIS regression test for GEOTAM G1, G6, G7, G8, G9, and G10 fixes.
--- Run from the repository root against an isolated PostGIS database:
+-- Run from the repository root against an EMPTY scratch PostGIS database:
 --   psql -f tests/geotam.sql
--- Uses only TEMP tables / rolled-back transaction state.
+-- Creates temp tables and tables in a geodata schema, all rolled back at the end.
+-- Never run this on a database which already has a geodata schema.
 
 \set ON_ERROR_STOP on
 BEGIN;
@@ -54,10 +55,20 @@ CREATE TEMP TABLE geotam_points (
     id int PRIMARY KEY,
     geom_p_4326 geometry(Point, 4326),
     jan_daily_dmd numeric,
-    feb_daily_dmd numeric
+    feb_daily_dmd numeric,
+    mar_daily_dmd numeric,
+    apr_daily_dmd numeric,
+    may_daily_dmd numeric,
+    jun_daily_dmd numeric,
+    jul_daily_dmd numeric,
+    aug_daily_dmd numeric,
+    sep_daily_dmd numeric,
+    oct_daily_dmd numeric,
+    nov_daily_dmd numeric,
+    dec_daily_dmd numeric
 );
 
-INSERT INTO geotam_points VALUES
+INSERT INTO geotam_points (id, geom_p_4326, jan_daily_dmd, feb_daily_dmd) VALUES
     (5, ST_SetSRID(ST_Point(3, 3), 4326), 11, 20),
     (6, ST_SetSRID(ST_Point(3.2, 3.8), 4326), 12, 30),
     (7, ST_SetSRID(ST_Point(7, 7), 4326), NULL, NULL),
@@ -93,9 +104,9 @@ BEGIN
         q_summary := replace(replace(replace(replace(
             tpl_summary,
             '%{id}', case_rec.poly_id::text),
-            '${days_selected}', '10'),
-            '${month_selected_pretty}', 'January'),
-            '${month_selected}', 'jan');
+            '%{days_selected}', '10'),
+            '%{month_selected_pretty}', '''January'''),
+            '%{month_selected}', '''jan''');
         q_detail := replace(tpl_detail, '%{id}', case_rec.poly_id::text);
 
         EXECUTE q_summary INTO STRICT rec;
@@ -139,9 +150,9 @@ BEGIN
     q_summary := replace(replace(replace(replace(
         tpl_summary,
         '%{id}', '2'),
-        '${days_selected}', '5'),
-        '${month_selected_pretty}', 'February'),
-        '${month_selected}', 'feb');
+        '%{days_selected}', '5'),
+        '%{month_selected_pretty}', '''February'''),
+        '%{month_selected}', '''feb''');
     EXECUTE q_summary INTO STRICT rec;
     IF rec.number_of_points <> 2 OR rec.days_selected <> 5
        OR rec.month_selected <> 'February' OR rec.total_impact <> 250 THEN
@@ -154,10 +165,21 @@ DROP TABLE geotam_points;
 CREATE TEMP TABLE geotam_points (
     id int PRIMARY KEY,
     geom_p_4326 geometry(Point, 4326),
-    jan_daily_dmd int
+    jan_daily_dmd int,
+    feb_daily_dmd int,
+    mar_daily_dmd int,
+    apr_daily_dmd int,
+    may_daily_dmd int,
+    jun_daily_dmd int,
+    jul_daily_dmd int,
+    aug_daily_dmd int,
+    sep_daily_dmd int,
+    oct_daily_dmd int,
+    nov_daily_dmd int,
+    dec_daily_dmd int
 );
 
-INSERT INTO geotam_points VALUES
+INSERT INTO geotam_points (id, geom_p_4326, jan_daily_dmd) VALUES
     (5, ST_SetSRID(ST_Point(3, 3), 4326), 11),
     (6, ST_SetSRID(ST_Point(3.2, 3.8), 4326), 12),
     (7, ST_SetSRID(ST_Point(7, 7), 4326), NULL);
@@ -187,9 +209,9 @@ BEGIN
         q_summary := replace(replace(replace(replace(
             tpl_summary,
             '%{id}', case_rec.poly_id::text),
-            '${days_selected}', '10'),
-            '${month_selected_pretty}', 'January'),
-            '${month_selected}', 'jan');
+            '%{days_selected}', '10'),
+            '%{month_selected_pretty}', '''January'''),
+            '%{month_selected}', '''jan''');
         q_detail := replace(tpl_detail, '%{id}', case_rec.poly_id::text);
 
         EXECUTE q_summary INTO STRICT rec;
@@ -235,7 +257,7 @@ CREATE TEMP TABLE homes_int (
 INSERT INTO homes_int VALUES
     (1, 50, 25, 20, 5), -- standard integer shares -> [50, 25, 20, 5]
     (2, 1, 2, 0, 0),    -- rounding check -> [33, 67, 0, 0]
-    (3, 0, 0, 0, 0);    -- zero denominator -> [null, null, null, null]
+    (3, 0, 0, 0, 0);    -- zero denominator -> no row
 
 CREATE TEMP TABLE homes_num AS
 SELECT
@@ -248,7 +270,7 @@ FROM homes_int;
 
 INSERT INTO homes_num VALUES
     (4, 0.50, 0.25, 0.20, 0.05), -- fractional numeric proportions -> [50, 25, 20, 5]
-    (5, 0.00, 0.00, 0.00, 0.00); -- scaled numeric zero denominator -> [null, null, null, null]
+    (5, 0.00, 0.00, 0.00, 0.00); -- scaled numeric zero denominator -> no row
 
 DO $$
 DECLARE
@@ -256,6 +278,7 @@ DECLARE
     q_own     text;
     rec       record;
     got_data  jsonb;
+    row_cnt   int;
     exp_labels text[] := ARRAY['Own Home', 'Social Rented', 'Private Rented', 'Rent Free'];
     case_rec  record;
 BEGIN
@@ -267,14 +290,20 @@ BEGIN
             ('homes_num', 1, 'numeric shares',       '[50, 25, 20, 5]'::jsonb),
             ('homes_int', 2, 'int rounding',         '[33, 67, 0, 0]'::jsonb),
             ('homes_num', 2, 'numeric rounding',     '[33, 67, 0, 0]'::jsonb),
-            ('homes_int', 3, 'int zero denom',       '[null, null, null, null]'::jsonb),
-            ('homes_num', 3, 'numeric zero denom',   '[null, null, null, null]'::jsonb),
+            ('homes_int', 3, 'int zero denom',       NULL::jsonb),
+            ('homes_num', 3, 'numeric zero denom',   NULL::jsonb),
             ('homes_num', 4, 'numeric proportions',  '[50, 25, 20, 5]'::jsonb),
-            ('homes_num', 5, 'scaled zero denom',    '[null, null, null, null]'::jsonb)
+            ('homes_num', 5, 'scaled zero denom',    NULL::jsonb)
         ) AS t(tbl, row_id, label, exp_data)
     LOOP
         q_own := replace(replace(tpl_own, '${table}', case_rec.tbl), '%{id}', case_rec.row_id::text);
-        EXECUTE q_own INTO STRICT rec;
+        EXECUTE q_own INTO rec;
+        GET DIAGNOSTICS row_cnt = ROW_COUNT;
+        IF row_cnt IS DISTINCT FROM (case_rec.exp_data IS NOT NULL)::int THEN
+            RAISE EXCEPTION 'G6 %: unexpected row count %', case_rec.label, row_cnt;
+        END IF;
+        CONTINUE WHEN row_cnt = 0;
+
 
         IF rec.labels IS DISTINCT FROM exp_labels THEN
             RAISE EXCEPTION 'G6 %: labels expected %, got %',
@@ -309,13 +338,13 @@ INSERT INTO oa_g7_int VALUES
         NULL, 25, 50, 25,
         60, 40, NULL,
         NULL, 10, 10, 10, 20, 20, 20, 10),
-    -- 2: all null buckets -> [null, ...]
+    -- 2: all null buckets -> no row
     (2,
         NULL, NULL, NULL, NULL,
         NULL, NULL, NULL, NULL,
         NULL, NULL, NULL,
         NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
-    -- 3: all zero buckets -> [null, ...]
+    -- 3: all zero buckets -> no row
     (3,
         0, 0, 0, 0,
         0, 0, 0, 0,
@@ -334,29 +363,36 @@ DECLARE
     q         text;
     rec       record;
     got_data  jsonb;
+    row_cnt   int;
     case_rec  record;
 BEGIN
     FOR case_rec IN
         SELECT * FROM (VALUES
-            ('social',    1, 'social single null',      '[0, 33, 33, 33]'::jsonb),
-            ('social',    2, 'social all null',         '[null, null, null, null]'::jsonb),
-            ('social',    3, 'social all zero',         '[null, null, null, null]'::jsonb),
+            ('social',    1, 'social single null',      '[null, 33, 33, 33]'::jsonb),
+            ('social',    2, 'social all null',         NULL::jsonb),
+            ('social',    3, 'social all zero',         NULL::jsonb),
             ('social',    4, 'social int shares',       '[50, 25, 20, 5]'::jsonb),
-            ('ownership', 1, 'ownership single null',   '[0, 25, 50, 25]'::jsonb),
-            ('ownership', 2, 'ownership all null',      '[null, null, null, null]'::jsonb),
-            ('property',  1, 'property single null',    '[60, 40, 0]'::jsonb),
-            ('property',  2, 'property all null',       '[null, null, null]'::jsonb),
-            ('property',  3, 'property all zero',       '[null, null, null]'::jsonb),
+            ('ownership', 1, 'ownership single null',   '[null, 25, 50, 25]'::jsonb),
+            ('ownership', 2, 'ownership all null',      NULL::jsonb),
+            ('property',  1, 'property single null',    '[60, 40, null]'::jsonb),
+            ('property',  2, 'property all null',       NULL::jsonb),
+            ('property',  3, 'property all zero',       NULL::jsonb),
             ('property',  4, 'property int shares',     '[50, 30, 20]'::jsonb),
-            ('age',       1, 'age single null',         '[0, 10, 10, 10, 20, 20, 20, 10]'::jsonb),
-            ('age',       2, 'age all null',            '[null, null, null, null, null, null, null, null]'::jsonb),
-            ('age',       3, 'age all zero',            '[null, null, null, null, null, null, null, null]'::jsonb),
+            ('age',       1, 'age single null',         '[null, 10, 10, 10, 20, 20, 20, 10]'::jsonb),
+            ('age',       2, 'age all null',            NULL::jsonb),
+            ('age',       3, 'age all zero',            NULL::jsonb),
             ('age',       4, 'age int shares',          '[20, 5, 5, 10, 20, 20, 10, 10]'::jsonb)
         ) AS t(tpl_name, row_id, label, exp_data)
     LOOP
         SELECT body INTO tpl FROM _templates WHERE name = case_rec.tpl_name;
         q := replace(replace(tpl, '${table}', 'oa_g7_int'), '%{id}', case_rec.row_id::text);
-        EXECUTE q INTO STRICT rec;
+        EXECUTE q INTO rec;
+        GET DIAGNOSTICS row_cnt = ROW_COUNT;
+        IF row_cnt IS DISTINCT FROM (case_rec.exp_data IS NOT NULL)::int THEN
+            RAISE EXCEPTION 'G7 %: unexpected row count %', case_rec.label, row_cnt;
+        END IF;
+        CONTINUE WHEN row_cnt = 0;
+
         got_data := (rec.datasets[1])::jsonb -> 'data';
         IF got_data IS DISTINCT FROM case_rec.exp_data THEN
             RAISE EXCEPTION 'G7 %: expected %, got %',
@@ -571,6 +607,15 @@ BEGIN
     IF rec.labels IS DISTINCT FROM ARRAY[]::text[]
        OR jsonb_array_length((rec.datasets[1])::jsonb -> 'data') <> 0 THEN
         RAISE EXCEPTION 'G9 case 3: nonexistent rpid should return empty arrays, got %', rec;
+    END IF;
+
+    -- Case 4: json_array holding a JSON null -> empty location series, no error
+    INSERT INTO geodata.uk_glx_geodata_retail_place_footfall_tracker_mapp
+    VALUES (3, 'region_1', 'city_1', 'null'::jsonb);
+    q := replace(tpl, '%{id}', '3');
+    EXECUTE q INTO STRICT rec;
+    IF ((rec.datasets[1])::jsonb -> 'data') IS DISTINCT FROM '[null, null, null]'::jsonb THEN
+        RAISE EXCEPTION 'G9 case 4: JSON null series mismatch: %', rec.datasets[1];
     END IF;
 END $$;
 

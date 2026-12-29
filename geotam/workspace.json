@@ -32,8 +32,7 @@
       "reset_view",
       "admin",
       "login",
-      "tabulator",
-      "toolbar_queryparams"
+      "tabulator"
     ],
     "hide_layers": {},
     "coordinates": {},

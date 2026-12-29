@@ -1,9 +1,9 @@
 WITH totals AS (
     SELECT
-        COALESCE(dwelling_ownhome, 0)::numeric AS dwelling_ownhome,
-        COALESCE(dwelling_socialrented, 0)::numeric AS dwelling_socialrented,
-        COALESCE(dwelling_privaterented, 0)::numeric AS dwelling_privaterented,
-        COALESCE(dwelling_rentfree, 0)::numeric AS dwelling_rentfree,
+        dwelling_ownhome::numeric AS dwelling_ownhome,
+        dwelling_socialrented::numeric AS dwelling_socialrented,
+        dwelling_privaterented::numeric AS dwelling_privaterented,
+        dwelling_rentfree::numeric AS dwelling_rentfree,
         NULLIF((COALESCE(dwelling_ownhome, 0) + COALESCE(dwelling_socialrented, 0) + COALESCE(dwelling_privaterented, 0) + COALESCE(dwelling_rentfree, 0))::numeric, 0) AS total
     FROM ${table}
     WHERE id = %{id}
@@ -15,6 +15,7 @@ x AS (
         round((dwelling_privaterented / total) * 100, 0) AS dwelling_privaterented,
         round((dwelling_rentfree / total) * 100, 0) AS dwelling_rentfree
     FROM totals
+    WHERE total IS NOT NULL
 )
 
 SELECT
