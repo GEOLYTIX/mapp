@@ -102,12 +102,13 @@ mapp.layer.themes.pie_chart = (theme, feature) => {
         properties.properties || properties,
       )) {
         // Missing values must not be counted as zero.
-        const number = Number.parseFloat(value);
+        const number =
+          typeof value === 'string' && value.trim() ? Number(value) : value;
 
         // The average ID would identify a different feature.
         if (key === 'id' || !Number.isFinite(number)) continue;
 
-        values[key] ??= [];
+        if (!Object.hasOwn(values, key)) values[key] = [];
         values[key].push(number);
       }
     }
