@@ -86,6 +86,9 @@
   },
   "locales": {
     "Global": {
+      "plugins": [
+        "${MAPP}/plugins/tabulator.js"
+      ],
       "minZoom": 3,
       "maxZoom": 15,
       "showScaleBar": true,
@@ -114,6 +117,9 @@
     },
     "UK": {
       "name": "United Kingdom",
+      "plugins": [
+        "${MAPP}/plugins/tabulator.js"
+      ],
       "extent": {
         "north": 63,
         "east": 7,
