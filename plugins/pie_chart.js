@@ -84,24 +84,41 @@ The themes.pie_chart method creates a pie chart from a feature's properties (fie
 */
 mapp.layer.themes.pie_chart = (theme, feature) => {
 
-  // If its a cluster, average the properties of the features
+  const fieldConfigs = (theme.fields || []).map((f) =>
+    typeof f === 'string' ? { field: f } : f,
+  );
+  const fieldNames = fieldConfigs.map((f) => f?.field).filter(Boolean);
+  const segments = theme.segments || theme.style?.segments || [];
+
+  // If its a cluster, average the numeric properties of the features
   // This is so we can create a pie chart from the cluster
   if (feature.properties?.features?.length > 1) {
+    const values = Object.fromEntries(fieldNames.map((field) => [field, []]));
 
-    feature.properties?.features.forEach(clusterFeature => {
+    for (const clusterFeature of feature.properties.features) {
+      const properties = clusterFeature.getProperties();
 
-      const clusterFeatureProperties = clusterFeature.getProperties().properties
+      for (const [key, value] of Object.entries(
+        properties.properties || properties,
+      )) {
+        // Missing values must not be counted as zero.
+        const number = Number.parseFloat(value);
 
-      // For each property in the cluster feature, average this property across the cluster
-      Object.keys(clusterFeatureProperties).forEach(key => {
+        // The average ID would identify a different feature.
+        if (key === 'id' || !Number.isFinite(number)) continue;
 
-        feature.properties[key] ??= 0
+        values[key] ??= [];
+        values[key].push(number);
+      }
+    }
 
-        feature.properties[key] += parseFloat(clusterFeatureProperties[key]) / feature.properties.features.length
-      })
-    })
+    for (const [key, numbers] of Object.entries(values)) {
+      feature.properties[key] = numbers.length
+        ? numbers.reduce((sum, number) => sum + number, 0) / numbers.length
+        : 0;
+    }
 
-    delete feature.properties.count
+    delete feature.properties.count;
   }
 
   // Set the default values for the theme
@@ -121,39 +138,42 @@ mapp.layer.themes.pie_chart = (theme, feature) => {
   let start = 0
 
   // For each field in the theme, create the % of the svg arc
-  theme.fields.forEach((field) => {
+  fieldConfigs.forEach((fieldConfig) => {
+    const field = fieldConfig?.field;
+    if (!field) return;
 
-    // Get the field data from the pie_chart array
-    const cat = theme.segments.find((pie) => pie.field == field);
+    // Get the field data from the pie_chart segments array
+    const cat = segments.find((pie) => pie.field == field) || fieldConfig;
+    const fillColor =
+      cat?.fillColor || feature.style?.icon?.fillColor || '#999';
 
-    // If no fillColor is provided, attempt to use the feature.style.icon.fillColor - otherwise use a default color
-    // This is provided so vector_layers can use the locationStyle colour
-    //fieldConfig.icon ??= {};
-    //cat.fillColor ??= feature.style.icon.fillColor || '#f9f9f9f9';
+    const rawSweep = parseFloat(feature.properties?.[field]);
+    const sweep = Number.isFinite(rawSweep) && rawSweep > 0 ? rawSweep : 0;
 
-    const sweep = parseFloat(feature.properties[field])
+    if (sweep > 0) {
+      // Create the arc
+      const arc = createSvgArc([12, 12], 12, [start, sweep]);
 
-    // Create the arc
-    const arc = createSvgArc([12, 12], 12, [start, sweep]);
+      start += sweep;
 
-    start += sweep
-
-    // Append the arc to the icon
-    icon.appendChild(mapp.utils.svg.node`<path d=${arc} fill=${cat.fillColor}/>`)
-
-    const style = {
-      icon: {
-        svg: `data:image/svg+xml,${encodeURIComponent(xmlSerializer.serializeToString(icon))}`
-      }
+      // Append the arc to the icon
+      icon.appendChild(
+        mapp.utils.svg.node`<path d=${arc} fill=${fillColor}/>`,
+      );
     }
-
-    // Spread the icon to the feature (allows icon scaling to work)
-    feature.style = {
-      ...feature.style,
-      ...style
-    }
-    
   });
+
+  const style = {
+    icon: {
+      svg: `data:image/svg+xml,${encodeURIComponent(xmlSerializer.serializeToString(icon))}`,
+    },
+  };
+
+  // Spread the icon to the feature (allows icon scaling to work)
+  feature.style = {
+    ...feature.style,
+    ...style,
+  };
 }
 
 /**
@@ -172,15 +192,17 @@ mapp.ui.layers.legends.pie_chart = (layer) => {
 
   theme.legend ??= {}
 
+  const segments = theme.segments || theme.style?.segments || [];
+
   // If cat.icon is undefined, use the default fillColor (this occurs when you have an entry method and use the locationStyle)
-  theme.segments.forEach(cat => {
-    cat.fillColor ??= layer.style.default.icon.fillColor || '#f9f9f9f9'
+  segments.forEach(cat => {
+    cat.fillColor ??= layer.style.default?.icon?.fillColor || '#f9f9f9f9'
   });
 
   theme.legend.node = mapp.utils.html.node`
     <div class="legend">
       <div class=${`contents-wrapper ${theme.legend?.layout || 'grid'} ${theme.legend?.nowrap ? 'nowrap' : ''}`}>
-        ${theme.segments.map(cat => mapp.utils.html`
+        ${segments.map(cat => mapp.utils.html`
           <div data-id=${cat.field}
             class=${`contents ${theme.legend?.horizontal ? 'horizontal' : ''}`}>
               <div style="height: 24px; width: 24px; grid-column: 1;">

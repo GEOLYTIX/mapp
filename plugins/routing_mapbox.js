@@ -46,6 +46,14 @@ function mapboxRouting(route, mapview) {
   route.waypoints = [];
   delete route.val;
 
+  let requestId = 0;
+
+  route.abort = () => {
+    requestId++;
+    route.xhr?.abort();
+    delete route.xhr;
+  };
+
   return async (e) => {
     // Right click
     if (e.originalEvent.buttons === 2) {
@@ -54,12 +62,23 @@ function mapboxRouting(route, mapview) {
     } else {
       // Push waypoint from click into array.
       route.waypoints.push(
-        ol.proj.toLonLat([e.coordinate[0], e.coordinate[1]], 'EPSG:3857'),
+        ol.proj.toLonLat(
+          [e.coordinate[0], e.coordinate[1]],
+          `EPSG:${mapview.srid || '3857'}`,
+        ),
       );
     }
 
+    // Abort any pending request and invalidate in-flight callbacks.
+    const currentRequest = ++requestId;
+    route.xhr?.abort();
+    delete route.xhr;
+
     // Remove existing routeLayer from map.
-    route.L && mapview.Map.removeLayer(route.L);
+    if (route.L) {
+      mapview.Map.removeLayer(route.L);
+      delete route.L;
+    }
 
     // Redraw route on each waypoint.
     if (route.waypoints.length < 2) {
@@ -68,31 +87,49 @@ function mapboxRouting(route, mapview) {
       return;
     }
 
-    route.xhr?.abort();
+    const xhr = new XMLHttpRequest();
+    route.xhr = xhr;
 
-    route.xhr = new XMLHttpRequest();
-
-    route.xhr.open(
+    xhr.open(
       'GET',
       `https://api.mapbox.com/directions/v5/${route.profile}/${route.waypoints.map((w) => w.join(',')).join(';')}.json?access_token=${route.access_token}`,
     );
 
-    route.xhr.onload = async (e) => {
-      const response = JSON.parse(e.target.response);
+    xhr.onload = async (e) => {
+      if (currentRequest !== requestId) return;
+
+      let response;
+      try {
+        response = JSON.parse(e.target.response);
+      } catch {
+        console.warn('Unable to parse Mapbox route response.');
+        return;
+      }
 
       if (!response.routes?.length) {
         console.warn('Unable to process Mapbox route.');
         return;
       }
 
-      // Assign val string from converted route section distance.
-      route.val = await mapp.utils.convert(response.routes[0].distance, route);
+      // Compute converted route section distance.
+      let val = await mapp.utils.convert(response.routes[0].distance, route);
+
+      if (currentRequest !== requestId) return;
 
       // Add route duration to display value.
       if (route.duration) {
         // Convert route section duration into route.duration key-value.
-        route.val += ` (${await mapp.utils.convert(response.routes[0].duration, { units: 'seconds', convertTo: route.duration })} ${route.duration})`;
+        const duration = await mapp.utils.convert(response.routes[0].duration, {
+          units: 'seconds',
+          convertTo: route.duration,
+        });
+
+        if (currentRequest !== requestId) return;
+
+        val += ` (${duration} ${route.duration})`;
       }
+
+      route.val = val;
 
       // Redraw mapview popup.
       route.popup();
@@ -117,6 +154,6 @@ function mapboxRouting(route, mapview) {
       return;
     };
 
-    route.xhr.send();
+    xhr.send();
   };
 }

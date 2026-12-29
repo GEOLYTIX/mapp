@@ -81,21 +81,11 @@ async function updateCallback() {
   if (entry.user_field) {
     const userEmail = mapp.user?.email || 'anonymous';
 
-    // Assign value to info entries with entry.user_field field.
-    entry.location.infoj
-      .filter((_entry) => _entry.field === entry.user_field)
-      .forEach((_entry) => (_entry.value = userEmail));
-
     newValues[entry.user_field] = userEmail;
   }
 
   if (entry.datetime_field) {
     const dateInt = parseInt(Date.now() / 1000);
-
-    // Assign value to info entries with entry.datetime_field field.
-    entry.location.infoj
-      .filter((_entry) => _entry.field === entry.datetime_field)
-      .forEach((_entry) => (_entry.value = dateInt));
 
     newValues[entry.datetime_field] = dateInt;
   }
@@ -104,27 +94,55 @@ async function updateCallback() {
   entry.location.view?.classList.add('disabled');
 
   // Update the location with the new values.
-  await mapp.utils.xhr({
+  const response = await mapp.utils.xhr({
     method: 'POST',
     url:
       `${entry.location.layer.mapview.host}/api/query?template=location_update&` +
       mapp.utils.paramString({
         locale: entry.location.layer.mapview.locale.key,
-        layer: entry.location.layer.key,
+        layer:
+          entry.location.layer.params?.layer_template ||
+          entry.location.layer.key,
         table: entry.location.table,
         id: entry.location.id,
       }),
     body: JSON.stringify(newValues),
   });
 
+  entry.location.view?.classList.remove('disabled');
+
+  if (response instanceof Error) {
+    console.error('Failed to update userDatetime metadata:', response);
+    return;
+  }
+
+  // Assign the updated values to the info entries.
+  entry.location.infoj
+    .filter((_entry) => Object.hasOwn(newValues, _entry.field))
+    .forEach((_entry) => (_entry.value = newValues[_entry.field]));
+
   // Refresh the location.
-  entry.location.view.dispatchEvent(new Event('updateInfo'));
+  entry.location.view?.dispatchEvent(new Event('updateInfo'));
 }
 
+// The userEdit method must be able to replace the location.trash method.
 mapp.location.decorate = mapp.utils.compose(
-  userEdit,
   mapp.location.decorate.bind(),
+  userEdit,
 );
+
+if (typeof mapp.ui?.locations?.view === 'function') {
+  const originalLocationView = mapp.ui.locations.view;
+  mapp.ui.locations.view = function (location) {
+    const result = originalLocationView.call(this, location);
+    if (location?.deleteLocation === false && location.view) {
+      location.view.querySelectorAll('.header button').forEach((btn) => {
+        if (btn.title === mapp.dictionary.location_delete) btn.remove();
+      });
+    }
+    return result;
+  };
+}
 
 /**
 @function userEdit
@@ -145,7 +163,7 @@ function userEdit(location) {
   if (!location.layer?.userEditField) return location;
 
   // Find entry with userEditField field.
-  const userEntry = location.infoj.find(
+  const userEntry = location.infoj?.find(
     (entry) => entry.field === location.layer.userEditField,
   );
 
@@ -154,11 +172,12 @@ function userEdit(location) {
 
   // The user value is different to the user.email
   if (userEntry.value !== mapp.user?.email) {
-    // Remove edit.
+    // Remove edit on this location only (leave shared layer immutable).
     location.infoj.forEach((entry) => delete entry.edit);
 
-    // Remove delete
-    location.layer.deleteLocation = false;
+    // Disable deletion on this location only.
+    location.deleteLocation = false;
+    location.trash = () => {};
   }
 
   return location;

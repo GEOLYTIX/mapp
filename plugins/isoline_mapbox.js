@@ -326,6 +326,8 @@ function isoline_mapbox_location_entry(entry) {
             delete entry.L;
           }
           delete entry.value;
+          delete entry.error;
+          entry.disabled = false;
           entry.show();
         }}>${entry.params.btn_label}`,
     });
@@ -363,10 +365,15 @@ async function entry_api(entry = this) {
   entry.pin ??= entry.location.infoj.find((lookup) => lookup.type === 'pin');
 
   if (Array.isArray(entry.pin?.value)) {
-    // Transform pin coordinates to latitude and longitude array.
+    // Transform pin coordinates to latitude and longitude array using pin SRID first.
     entry.params.lnglat = ol.proj.transform(
       entry.pin.value,
-      `EPSG:${entry?.location?.layer?.srid || entry.pin.srid || '3857'}`,
+      `EPSG:${
+        entry.pin.srid ||
+        entry?.location?.layer?.srid ||
+        entry?.location?.layer?.mapview?.srid ||
+        '3857'
+      }`,
       'EPSG:4326',
     );
   }
@@ -399,31 +406,33 @@ async function entry_api(entry = this) {
           title: mapp.dictionary.travel_time_request,
           text: mapp.dictionary.failed_to_generate_isoline_alert,
         });
+        entry.display = false;
+        entry.error = true;
         entry.disabled = true;
         return;
       }
 
+      const geometry = response?.features?.[0]?.geometry;
+
       // No isoline could be created from the request parameter.
-      if (!response.features) {
+      if (!geometry?.coordinates?.length) {
         console.warn(response);
         entry.display = false;
+        entry.error = true;
         entry.disabled = true;
 
         // Update the label to say the isoline could not be created.
-        entry.label = `${mapp.dictionary.failed_to_generate_isoline} ${entry.label}`;
+        entry._label ??= entry.label;
+        entry.label = `${mapp.dictionary.failed_to_generate_isoline} ${entry._label}`;
 
         return;
       }
 
-      const coords = response.features[0].geometry.coordinates[0].map((coord) =>
-        ol.proj.transform(coord, `EPSG:4326`, `EPSG:${entry.srid}`),
-      );
+      delete entry.error;
+      entry.label = entry._label ?? entry.label;
 
-      // Assign feature geometry as new value.
-      entry.value = {
-        type: 'Polygon',
-        coordinates: [coords],
-      };
+      // Assign feature geometry as new value, preserving holes and MultiPolygon parts.
+      entry.value = transformGeometry(geometry, entry.srid);
 
       entry.field &&
         (await mapp.utils.xhr({
@@ -433,7 +442,9 @@ async function entry_api(entry = this) {
             mapp.utils.paramString({
               template: 'location_update',
               locale: entry.location.layer.mapview.locale.key,
-              layer: entry.location.layer.key,
+              layer:
+                entry.location.layer.params?.layer_template ||
+                entry.location.layer.key,
               table: entry.location.table,
               id: entry.location.id,
             }),
@@ -443,11 +454,45 @@ async function entry_api(entry = this) {
         }));
     })
     .finally(async () => {
-      if (entry.dependents) {
+      if (entry.dependents && !entry.error) {
         await entry.location.syncFields(entry.dependents);
       }
-      entry.blocking && entry.location.view.dispatchEvent(new Event('render'));
+      if (entry.blocking) {
+        entry.location.view?.classList.remove('disabled');
+        entry.location.view?.dispatchEvent(new Event('render'));
+      }
     });
+}
+
+function transformRing(ring, srid) {
+  if (String(srid) === '4326') {
+    return ring.map((coord) => [...coord]);
+  }
+  return ring.map((coord) =>
+    ol.proj.transform(coord, 'EPSG:4326', `EPSG:${srid}`),
+  );
+}
+
+function transformGeometry(geometry, srid) {
+  if (geometry.type === 'Polygon') {
+    return {
+      type: 'Polygon',
+      coordinates: geometry.coordinates.map((ring) =>
+        transformRing(ring, srid),
+      ),
+    };
+  }
+
+  if (geometry.type === 'MultiPolygon') {
+    return {
+      type: 'MultiPolygon',
+      coordinates: geometry.coordinates.map((polygon) =>
+        polygon.map((ring) => transformRing(ring, srid)),
+      ),
+    };
+  }
+
+  return geometry;
 }
 
 mapp.ui.elements.isoline_mapbox = {
@@ -616,6 +661,7 @@ function geometryFunction(coordinates, layer) {
     )
     .then((response) => {
       if (response instanceof Error) {
+        layer.mapview.Map.getTargetElement().style.cursor = 'crosshair';
         mapp.ui.elements.alert({
           title: mapp.dictionary.travel_time_request,
           text: mapp.dictionary.failed_to_generate_isoline_alert,
@@ -624,8 +670,12 @@ function geometryFunction(coordinates, layer) {
         return;
       }
 
-      if (!response.features) {
-        console.log(response);
+      layer.mapview.Map.getTargetElement().style.cursor = 'crosshair';
+
+      const geometry = response?.features?.[0]?.geometry;
+
+      if (!geometry?.coordinates?.length) {
+        console.warn(response);
         layer.mapview.interaction.finish();
         mapp.ui.elements.alert({
           title: mapp.dictionary.travel_time_request,
@@ -637,7 +687,7 @@ function geometryFunction(coordinates, layer) {
       const feature = layer.mapview.interaction.format.readFeature(
         {
           type: 'Feature',
-          geometry: response.features[0].geometry,
+          geometry,
         },
         {
           dataProjection: `EPSG:4326`,
