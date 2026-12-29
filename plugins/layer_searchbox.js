@@ -32,18 +32,37 @@ The plugins method will be called with matching key in the locale.
 The method appends the layer-search-input to the #layers element in the _default view.
 @function layer_searchbox
 */
-mapp.plugins.layer_searchbox = () => {
-  const layersEl = document.getElementById('layers');
-
-  if (!layersEl) return;
-
-  layersEl.append(mapp.utils.html.node`
+mapp.plugins.layer_searchbox = (options) => {
+  const input = mapp.utils.html.node`
     <input
       name="layer-search-input"
       type="search"
       placeholder="${mapp.dictionary.search_layer}"
       oninput=${oninput}
-      autocomplete="off"/>`);
+      autocomplete="off"/>`;
+
+  function mount(layersEl) {
+    if (!layersEl) return false;
+    if (layersEl.querySelector('input[name="layer-search-input"]')) return true;
+    layersEl.prepend(input);
+    return true;
+  }
+
+  const layersEl = options?.target || document.getElementById('layers');
+
+  if (!mount(layersEl) && typeof MutationObserver !== 'undefined') {
+    const observer = new MutationObserver(() => {
+      const target = document.getElementById('layers');
+      if (mount(target)) {
+        observer.disconnect();
+      }
+    });
+
+    const root = document.body || document.documentElement;
+    if (root) {
+      observer.observe(root, { childList: true, subtree: true });
+    }
+  }
 
   /**
   The method hides layer views and groups not matching the search input string value.
@@ -51,38 +70,37 @@ mapp.plugins.layer_searchbox = () => {
   @param {event} event input event argument  
   */
   function oninput(event) {
-    const searchStr = event.target.value;
-
-    // is not empty and regex matches a string that starts with a letter and followed 0 or more times by letters, & or space
-    if (searchStr && !searchStr.match(/^[a-zA-Z][a-zA-Z& ]*$/)) {
-      // remove last character typed
-      event.target.value = searchStr.substring(0, searchStr.length - 1);
-      return;
-    }
+    const searchStr = (event.target.value || '').trim().toLocaleLowerCase();
 
     // Get all layerViews.
     const layerViews = document.querySelectorAll('.layer-view.drawer');
 
-    // Hide all layerViews.
+    // Hide all layerViews when searching, or show all when search is cleared.
     for (const layerView of layerViews) {
-      layerView.classList.add('display-none');
+      layerView.classList.toggle('display-none', !!searchStr);
     }
 
     // Get all layerGroups.
     const layerGroups = document.querySelectorAll('.layer-group.drawer');
 
     for (const layerGroup of layerGroups) {
+      if (!searchStr) {
+        layerGroup.classList.remove('display-none');
+        continue;
+      }
+
       // Hide layerGroup
       layerGroup.classList.add('display-none');
 
       // search the layer group itself
       const layerGroupHeader = layerGroup.querySelector('.header');
+      const groupText = (
+        layerGroupHeader?.innerText ??
+        layerGroupHeader?.textContent ??
+        ''
+      ).toLocaleLowerCase();
 
-      if (
-        layerGroupHeader.innerText
-          .toLowerCase()
-          .includes(searchStr.toLowerCase())
-      ) {
+      if (groupText.includes(searchStr)) {
         layerGroup.classList.remove('display-none');
 
         // Get all layer views in group.
@@ -96,10 +114,17 @@ mapp.plugins.layer_searchbox = () => {
       }
     }
 
+    if (!searchStr) return;
+
     for (const layerView of layerViews) {
       const header = layerView.querySelector('.header');
+      const headerText = (
+        header?.innerText ??
+        header?.textContent ??
+        ''
+      ).toLocaleLowerCase();
 
-      if (header.innerText.toLowerCase().includes(searchStr.toLowerCase())) {
+      if (headerText.includes(searchStr)) {
         layerView.classList.remove('display-none');
 
         const parentGroup = layerView.closest('.layer-group.drawer');

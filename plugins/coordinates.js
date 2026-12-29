@@ -234,23 +234,20 @@ mapp.plugins.coordinates = (options, mapview) => {
   @returns {Array} The array of content
   */
   function generateContent(coord, params, CoordsContent) {
+    const srid = String(params.srid);
+
     const coordsTransform = ol.proj.transform(
       coord,
       `EPSG:${mapview.srid}`,
-      `EPSG:${params.srid}`,
+      `EPSG:${srid}`,
     );
 
-    const coordsRounded = coordsTransform.map((coord) =>
-      coord.toFixed(params.round),
-    );
-
-    const coords =
-      params.srid === 4326 ? coordsRounded.reverse() : coordsRounded;
+    const coords = coordsTransform.map((coord) => coord.toFixed(params.round));
 
     CoordsContent.push(mapp.utils.html.node`
       <button class='primary-colour bold'
         title=${mapp.dictionary.coordinates_copy}
-        onClick=${(e) => mapp.utils.copyToClipboard(coords)}>EPSG:${params.srid}
+        onClick=${(e) => mapp.utils.copyToClipboard(coords)}>EPSG:${srid}
         <span class='material-symbols-outlined inline'>content_copy</span>
       </button>
       <p>${params.labelX}: ${coords[0]}</p>

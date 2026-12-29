@@ -110,6 +110,8 @@ mapp.plugins.measure_distance = (plugin, mapview) => {
       onclick=${onclick}>
       <span class="material-symbols-outlined notranslate">straighten`);
 
+  let highlightTimeout;
+
   /**
    * @function onclick
    * @param {event} e
@@ -117,7 +119,9 @@ mapp.plugins.measure_distance = (plugin, mapview) => {
   function onclick(e) {
     // Must be assign from e.target only if undefined.
     // Otherwise the escape [key] cancellation will assign key as target.
-    plugin.btn ??= e.target;
+    plugin.btn ??= e.currentTarget || e.target;
+
+    clearTimeout(highlightTimeout);
 
     // Cancel draw interaction if active.
     if (plugin.btn.classList.contains('active'))
@@ -191,19 +195,28 @@ mapp.plugins.measure_distance = (plugin, mapview) => {
     // Remove the help dialog.
     mapp.ui.elements.helpDialog();
 
-    // Remove routeLayer from map.
+    // Remove routeLayer from map and abort pending routing requests.
     plugin.routes?.forEach((route) => {
-      // Abort running xhr.
-      route.xhr?.abort();
-      mapview.Map.removeLayer(route.L);
+      route.abort ? route.abort() : route.xhr?.abort();
+      if (route.L) {
+        mapview.Map.removeLayer(route.L);
+        delete route.L;
+      }
     });
 
     // Remove active class from button.
-    plugin.btn.classList.remove('active');
+    plugin.btn?.classList.remove('active');
 
-    // Set highlight interaction after 400ms.
-    setTimeout(() => {
-      mapview.interactions.highlight();
+    // Set highlight interaction after 400ms only if no other interaction has started.
+    const finishedInteraction = mapview.interaction;
+    clearTimeout(highlightTimeout);
+    highlightTimeout = setTimeout(() => {
+      if (
+        !mapview.interaction ||
+        mapview.interaction === finishedInteraction
+      ) {
+        mapview.interactions.highlight();
+      }
     }, 400);
   }
 
@@ -214,14 +227,17 @@ mapp.plugins.measure_distance = (plugin, mapview) => {
   function popup() {
     // Create mapview popup with routes results.
     // get interaction style object in order to show colour for generic route
-    const interactionStyle = mapview.interaction.Layer.getStyle();
+    const interactionStyle = mapview.interaction?.Layer?.getStyle?.();
     // get style definition from style
     const interactionStyleObject =
       typeof interactionStyle === 'function'
         ? interactionStyle()
         : interactionStyle;
-    // array of styles returned so get stroke and colour from the first entry
-    const stroke = interactionStyleObject[0].getStroke().getColor();
+    // Handle both single Style and Style[] definitions.
+    const primaryStyle = Array.isArray(interactionStyleObject)
+      ? interactionStyleObject[0]
+      : interactionStyleObject;
+    const stroke = primaryStyle?.getStroke?.()?.getColor?.() || '#333';
 
     // Create the popup content with tooltip and routes.
     mapview.popup({
@@ -238,7 +254,7 @@ mapp.plugins.measure_distance = (plugin, mapview) => {
               ?.filter((route) => route.val)
               .map(
                 (route) => mapp.utils.html`
-              <div class="route-line" style=${'background-color: ' + route.style.color}></div>
+              <div class="route-line" style=${'background-color: ' + (route.style?.color || '#333')}></div>
               <span>${route.val}</span>
               `,
               )}`,

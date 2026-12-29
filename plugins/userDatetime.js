@@ -104,7 +104,7 @@ async function updateCallback() {
   entry.location.view?.classList.add('disabled');
 
   // Update the location with the new values.
-  await mapp.utils.xhr({
+  const response = await mapp.utils.xhr({
     method: 'POST',
     url:
       `${entry.location.layer.mapview.host}/api/query?template=location_update&` +
@@ -117,14 +117,39 @@ async function updateCallback() {
     body: JSON.stringify(newValues),
   });
 
+  entry.location.view?.classList.remove('disabled');
+
+  if (response instanceof Error) {
+    console.error('Failed to update userDatetime metadata:', response);
+    return;
+  }
+
   // Refresh the location.
-  entry.location.view.dispatchEvent(new Event('updateInfo'));
+  entry.location.view?.dispatchEvent(new Event('updateInfo'));
 }
 
 mapp.location.decorate = mapp.utils.compose(
   userEdit,
   mapp.location.decorate.bind(),
 );
+
+if (typeof mapp.ui?.locations?.view === 'function') {
+  const originalLocationView = mapp.ui.locations.view;
+  mapp.ui.locations.view = function (location) {
+    const result = originalLocationView.call(this, location);
+    if (location?.deleteLocation === false && location.view) {
+      location.view.querySelectorAll('button').forEach((btn) => {
+        if (
+          btn.title === mapp.dictionary?.location_delete ||
+          btn.textContent?.trim() === 'delete'
+        ) {
+          btn.remove();
+        }
+      });
+    }
+    return result;
+  };
+}
 
 /**
 @function userEdit
@@ -145,7 +170,7 @@ function userEdit(location) {
   if (!location.layer?.userEditField) return location;
 
   // Find entry with userEditField field.
-  const userEntry = location.infoj.find(
+  const userEntry = location.infoj?.find(
     (entry) => entry.field === location.layer.userEditField,
   );
 
@@ -154,11 +179,16 @@ function userEdit(location) {
 
   // The user value is different to the user.email
   if (userEntry.value !== mapp.user?.email) {
-    // Remove edit.
+    // Remove edit on this location only (leave shared layer immutable).
     location.infoj.forEach((entry) => delete entry.edit);
 
-    // Remove delete
-    location.layer.deleteLocation = false;
+    // Disable deletion on this location only.
+    location.deleteLocation = false;
+    location.trash = () => {};
+  } else {
+    location.deleteLocation = Boolean(
+      location.layer.edit?.delete || location.layer.deleteLocation,
+    );
   }
 
   return location;

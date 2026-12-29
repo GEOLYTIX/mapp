@@ -43,6 +43,14 @@ mapp.utils.routing.here = (route, mapview) => {
   route.waypoints = [];
   delete route.val;
 
+  let requestId = 0;
+
+  route.abort = () => {
+    requestId++;
+    route.xhr?.abort();
+    delete route.xhr;
+  };
+
   return (e) => {
     // Right click
     if (e.originalEvent.buttons === 2) {
@@ -51,12 +59,23 @@ mapp.utils.routing.here = (route, mapview) => {
     } else {
       // Push waypoint from click into array.
       route.waypoints.push(
-        ol.proj.toLonLat([e.coordinate[0], e.coordinate[1]], 'EPSG:3857'),
+        ol.proj.toLonLat(
+          [e.coordinate[0], e.coordinate[1]],
+          `EPSG:${mapview.srid || '3857'}`,
+        ),
       );
     }
 
+    // Abort any pending request and invalidate in-flight callbacks.
+    const currentRequest = ++requestId;
+    route.xhr?.abort();
+    delete route.xhr;
+
     // Remove existing routeLayer from map.
-    route.L && mapview.Map.removeLayer(route.L);
+    if (route.L) {
+      mapview.Map.removeLayer(route.L);
+      delete route.L;
+    }
 
     // Redraw route on each waypoint.
     if (route.waypoints.length < 2) {
@@ -69,52 +88,71 @@ mapp.utils.routing.here = (route, mapview) => {
     const params = {
       transportMode: route.transportMode,
       origin: `${route.waypoints[0][1]},${route.waypoints[0][0]}`,
-      destination: `${route.waypoints[[route.waypoints.length - 1]][1]},${route.waypoints[[route.waypoints.length - 1]][0]}`,
+      destination: `${route.waypoints[route.waypoints.length - 1][1]},${route.waypoints[route.waypoints.length - 1][0]}`,
       return: 'polyline,summary',
       apiKey: route.apiKey,
     };
 
-    // Create intermediate waypoints for route.
+    let query = mapp.utils.paramString(params);
+
+    // Append each intermediate waypoint as its own via parameter.
     if (route.waypoints.length > 2) {
       const via = [];
 
       for (let i = 1; i < route.waypoints.length - 1; i++) {
         via.push(
-          `${route.waypoints[i][1]},${route.waypoints[i][0]}!passThrough=true`,
+          `via=${encodeURIComponent(
+            `${route.waypoints[i][1]},${route.waypoints[i][0]}!passThrough=true`,
+          )}`,
         );
       }
 
-      params.via = via.join('&via=');
+      query += `&${via.join('&')}`;
     }
 
-    route.xhr?.abort();
+    const xhr = new XMLHttpRequest();
+    route.xhr = xhr;
 
-    route.xhr = new XMLHttpRequest();
+    xhr.open('GET', `https://router.hereapi.com/v8/routes?${query}`);
 
-    route.xhr.open(
-      'GET',
-      `https://router.hereapi.com/v8/routes?${mapp.utils.paramString(params)}`,
-    );
+    xhr.onload = async (e) => {
+      if (currentRequest !== requestId) return;
 
-    route.xhr.onload = async (e) => {
-      const response = JSON.parse(e.target.response);
+      let response;
+      try {
+        response = JSON.parse(e.target.response);
+      } catch {
+        console.warn('Unable to parse Here route response.');
+        return;
+      }
 
       if (!response.routes?.length) {
         console.warn('Unable to process Here route.');
         return;
       }
 
-      // Assign val string from converted route section distance.
-      route.val = await mapp.utils.convert(
+      // Compute converted route section distance.
+      let val = await mapp.utils.convert(
         response.routes[0].sections[0].summary.length,
         route,
       );
 
+      if (currentRequest !== requestId) return;
+
       // Add route duration to display value.
       if (route.duration) {
         // Convert route section duration into route.duration key-value.
-        route.val += ` (${await mapp.utils.convert(response.routes[0].sections[0].summary.duration, { units: 'seconds', convertTo: route.duration })} ${route.duration})`;
+        const duration = await mapp.utils.convert(
+          response.routes[0].sections[0].summary.duration,
+          { units: 'seconds', convertTo: route.duration },
+        );
+
+        if (currentRequest !== requestId) return;
+
+        val += ` (${duration} ${route.duration})`;
       }
+
+      route.val = val;
 
       // Redraw mapview popup.
       route.popup();
@@ -148,7 +186,7 @@ mapp.utils.routing.here = (route, mapview) => {
       });
     };
 
-    route.xhr.send();
+    xhr.send();
   };
 };
 
