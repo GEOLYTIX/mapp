@@ -134,6 +134,9 @@
                         }
                     },
                     "draw": {
+                        "roles": {
+                            "edit": null
+                        },
                         "polygon": {
                             "snap": true
                         },
@@ -335,6 +338,9 @@
                         }
                     },
                     "draw": {
+                        "roles": {
+                            "edit": null
+                        },
                         "polygon": {
                             "snap": true
                         }
