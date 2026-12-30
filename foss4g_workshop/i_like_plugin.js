@@ -26,7 +26,7 @@ function i_like(entry) {
     const params = mapp.utils.queryParams({
       location: entry.location,
       query: entry.increment_query,
-      queryparams: { id: true, table: true, qID: true }
+      queryparams: { id: true }
     })
 
     const response = await mapp.utils.xhr(

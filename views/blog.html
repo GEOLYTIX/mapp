@@ -123,7 +123,7 @@
     const localeKey = mapp.hooks.current.locale || locales?.[0]?.key || 'locale';
 
     // Load the current locale or the first locale from the array of available locales.
-    const locale = await mapp.utils.xhr(`${host}/api/workspace/locale?locale=${localeKey}`);
+    const locale = await mapp.utils.xhr(`${host}/api/workspace/locale?locale=${encodeURIComponent(localeKey)}`);
 
     if (!locale || locale instanceof Error) return;
 
@@ -155,7 +155,7 @@
 
     const layers = (await mapp.utils.promiseAll(layerKeys.map(
       layer => mapp.utils.xhr(`${host}/api/workspace/layer?`
-        + `locale=${locale.key}&layer=${layer}`))))
+        + `locale=${encodeURIComponent(locale.key)}&layer=${encodeURIComponent(layer)}`))))
       .filter(layer => layer && !(layer instanceof Error));
 
     await mapview.addLayer(layers);

@@ -154,8 +154,18 @@
     // Get URL params.
     const params = Object.fromEntries(new URLSearchParams(window.location.search))
 
+    // The email links from the host do not encode a plus character. An email address has no spaces.
+    params.email = params.email?.replaceAll(' ', '+')
+
     // Get user list from host.
-    const response = await xhrPromise(`${baseDir}/api/user/list`)
+    let response
+    try {
+      response = await xhrPromise(`${baseDir}/api/user/list`)
+    } catch (err) {
+      console.error(err)
+      document.getElementById('userTable').textContent = errorText('Unable to load the accounts.', err)
+      return
+    }
 
     // Data must be an array if only 1 record returned in response.
     const data = Array.isArray(response) ? [...response] : (response?.email ? [response] : [])
@@ -175,6 +185,18 @@
     }
 
     data.forEach(syncRoleColumns)
+
+    // An action must not fail without notice.
+    function errorText(text, err) {
+      return err?.err === 'login_required'
+        ? `${text} Please reload the page to log in.`
+        : `${text} Please try again.`
+    }
+
+    function updateFailed(email, err) {
+      console.error(err)
+      alert(errorText(`Unable to update ${email}.`, err))
+    }
 
     const pendingUpdates = new Map()
 
@@ -334,6 +356,7 @@
                 year: "numeric",
                 month: "short",
                 day: "numeric",
+                timeZone: "UTC",
               })
 
               // Colour text red if account has expired.
@@ -367,32 +390,34 @@
     await new Promise(resolve => userTable.on('tableBuilt', resolve))
 
     let blocked = true
-    userTable.setFilter("blocked", "!=", true);
+    let filterTerm = ''
+
+    // Rows are filtered in place. Replacing the data would detach rows with a pending update.
+    userTable.setFilter(user => {
+      if (blocked && user.blocked) return false
+
+      // Check whether email or role includes filter term.
+      return (user.email || '').includes(filterTerm)
+        || (Array.isArray(user.roles) && user.roles.some(role => String(role).includes(filterTerm)))
+    })
+
     document.getElementById("toggleBlocked").onclick = e => {
 
       blocked = !blocked
 
       if (blocked) {
         e.target.textContent = "Show blocked accounts"
-        userTable.setFilter("blocked", "!=", true)
+        userTable.refreshFilter()
         return;
       }
 
       e.target.textContent = "Hide blocked accounts"
-      userTable.removeFilter("blocked", "!=", true)
-    }
-
-    function applyFilter(term) {
-      const query = term || ''
-      // Check whether email or role includes filter term.
-      userTable.setData(data.filter(user =>
-        (user.email || '').includes(query)
-        || (Array.isArray(user.roles) && user.roles.some(role => String(role).includes(query)))
-      ))
+      userTable.refreshFilter()
     }
 
     document.getElementById("filterInput").oninput = e => {
-      applyFilter(e.target.value)
+      filterTerm = e.target.value || ''
+      userTable.refreshFilter()
     }
 
 
@@ -405,7 +430,9 @@
 
       editor.setAttribute("type", "date");
 
-      editor.valueAsNumber = rowData.expires_on * 1000
+      const expires = parseInt(rowData.expires_on)
+
+      if (!isNaN(expires)) editor.valueAsNumber = expires * 1000
 
       //create and style input
       editor.style.padding = "3px";
@@ -427,16 +454,13 @@
               value: val
             }));
 
-            if (response?.err) {
-              console.error(response.err);
-              return false;
-            }
+            if (response?.err) throw response;
 
             cell.setValue(val);
             success(val);
             return true;
           } catch (err) {
-            console.error(err);
+            updateFailed(rowData.email, err);
             return false;
           }
         });
@@ -459,17 +483,21 @@
 
       const field = col.getField();
 
-      return enqueueUpdate(user.email, field, async () => {
+      // The host approves an account which is verified. These updates must not overtake each other.
+      const queue = field === 'verified' ? 'approved' : field;
+
+      return enqueueUpdate(user.email, queue, async () => {
         const nextValue = !cell.getValue();
 
         try {
           const response = await xhrPromise(buildApiUrl('/api/user/update', {
             email: user.email,
             field,
-            value: nextValue
+            // The api field is text. Any value but null would keep the access enabled.
+            value: field === 'api' && !nextValue ? null : nextValue
           }));
 
-          if (response?.err) return console.error(response.err);
+          if (response?.err) throw response;
 
           const confirmedValue = typeof response?.[field] === 'boolean'
             ? response[field]
@@ -479,12 +507,16 @@
 
           const row = cell.getRow();
 
-          // The host approves an account which is verified.
-          if (field === 'verified' && confirmedValue) row.update({ approved: true });
+          // The host also approves the account and resets the failed attempts.
+          if (field === 'verified' && confirmedValue) {
+            row.update({ approved: true, failedattempts: 0 });
+          }
 
           row.reformat();
+
+          if (field === 'blocked') userTable.refreshFilter();
         } catch (err) {
-          console.error(err);
+          updateFailed(user.email, err);
         }
       });
     };
@@ -498,11 +530,12 @@
           email: user.email
         }));
 
-        if (response?.err) return console.error(response.err);
+        if (response?.err) throw response;
 
         alert((response.access_log || []).join('\n'));
       } catch (err) {
         console.error(err);
+        alert(errorText(`Unable to load the access log for ${user.email}.`, err));
       }
     };
 
@@ -519,14 +552,12 @@
             email: user.email
           }));
 
-          if (response?.err) return console.error(response.err);
-
-          const idx = data.findIndex(item => item === user || item.email === user.email);
-          if (idx !== -1) data.splice(idx, 1);
+          if (response?.err) throw response;
 
           row.delete();
         } catch (err) {
           console.error(err);
+          alert(errorText(`Unable to delete ${user.email}.`, err));
         }
       }
     };
@@ -570,6 +601,8 @@
           roles: rowData.roles,
           [field]: roles[field].filter(role => rowData.roles.includes(role))
         })
+
+        userTable.refreshFilter()
       })
     }
   }

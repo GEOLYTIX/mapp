@@ -22,6 +22,11 @@ module.exports = async req => {
     throw new Error('Missing MongoDB collection name');
   }
 
+  // The distinct command requires a field name in place of the query. The options are the filter.
+  if (cmd === 'distinct' && typeof params.query !== 'string') {
+    throw new Error('The distinct command requires a field name as query');
+  }
+
   const client = new MongoClient(process.env.MONGODB);
 
   try {
@@ -37,7 +42,7 @@ module.exports = async req => {
       return await response.toArray();
     }
 
-    return response;
+    return Array.isArray(response) ? response.slice(0, MAX_DOCS) : response;
 
   } finally {
 

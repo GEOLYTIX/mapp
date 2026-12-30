@@ -137,7 +137,7 @@
 
     const layers = (await mapp.utils.promiseAll(restrictedLayers.map(
       layer => mapp.utils.xhr(`${host}/api/workspace/layer?`
-        + `locale=${locale.key}&layer=${layer}`))))
+        + `locale=${encodeURIComponent(locale.key)}&layer=${encodeURIComponent(layer)}`))))
       .filter(layer => layer && !(layer instanceof Error))
 
     layers.forEach(layer => layer.display = true)
@@ -158,7 +158,10 @@
 
         const locationEl = document.getElementById('Location')
         if (locationEl && html) {
-          location.view = locationEl.innerHTML = html.value
+          // The view must be an element to be removed with the location.
+          location.view = document.createElement('div')
+          location.view.innerHTML = html.value ?? ''
+          locationEl.replaceChildren(location.view)
         }
 
         return true;
