@@ -112,6 +112,9 @@ mapp.plugins.measure_distance = (plugin, mapview) => {
 
   let highlightTimeout;
 
+  // The content of the popup created by this plugin.
+  let popupContent;
+
   /**
    * @function onclick
    * @param {event} e
@@ -142,6 +145,7 @@ mapp.plugins.measure_distance = (plugin, mapview) => {
         route.units ??= 'meter';
 
         route.popup ??= plugin.popup;
+        route.clearPopup = clearPopup;
 
         // Return routing method.
         return mapp.utils.routing[route.provider](route, mapview);
@@ -245,8 +249,7 @@ mapp.plugins.measure_distance = (plugin, mapview) => {
     const stroke = primaryStyle?.getStroke?.()?.getColor?.() || '#333';
 
     // Create the popup content with tooltip and routes.
-    mapview.popup({
-      content: mapp.utils.html.node`
+    popupContent = mapp.utils.html.node`
           <div class="tooltip-overlay grid">
             ${
               (plugin.tooltip &&
@@ -262,8 +265,13 @@ mapp.plugins.measure_distance = (plugin, mapview) => {
               <div class="route-line" style=${'background-color: ' + (route.style?.color || '#333')}></div>
               <span>${route.val}</span>
               `,
-              )}`,
-    });
+              )}`;
+    mapview.popup({ content: popupContent });
+  }
+
+  // Remove the popup unless it has been replaced by another popup.
+  function clearPopup() {
+    popupContent?.isConnected && mapview.popup(null);
   }
 
   /**
