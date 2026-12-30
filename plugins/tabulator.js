@@ -1021,8 +1021,20 @@ function removeEdit(saves, edit) {
   edit.cell.clearEdited();
 }
 
+// The state of a cell as the editor is opened. There is no row if the editor is used as header filter.
+function openEdit(cell) {
+  return {
+    baseline: cell.getValue(),
+    cell,
+    field: cell.getColumn().getField(),
+    rowData: cell.getRow?.()?.getData?.(),
+  };
+}
+
 // Returns true unless the value has been rejected by a column validator.
 function commitEdit(_this, edit, value, success) {
+  if (!edit.rowData) return success(value) === true;
+
   const saves = getSaveState(_this);
   saves.commit = edit;
 
@@ -1163,12 +1175,7 @@ function inputEditor(_this, type) {
     // A native number input drops the decimal comma without notice.
     const decimalComma = type === 'number' && hasDecimalComma(entry);
 
-    const edit = {
-      baseline: cell.getValue(),
-      cell,
-      field,
-      rowData: cell.getRow().getData(),
-    };
+    const edit = openEdit(cell);
 
     let value = edit.baseline ?? '';
 
@@ -1279,12 +1286,7 @@ The save button will be enabled if it is disabled.
 */
 function list(_this) {
   return (cell, onRendered, success, cancel, editorParams) => {
-    const edit = {
-      baseline: cell.getValue(),
-      cell,
-      field: cell.getColumn().getField(),
-      rowData: cell.getRow().getData(),
-    };
+    const edit = openEdit(cell);
     const dropdown = mapp.utils.html.node`<div class='ul-parent'>
       ${mapp.ui.elements.dropdown({
         data_id: 'tabulator-edit-select',
