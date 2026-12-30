@@ -212,6 +212,9 @@ function getSaveState(dataview) {
       // The update to be requested once the pending update has settled.
       next: undefined,
 
+      // The table is being cleared.
+      clearing: false,
+
       // The table data is older than the saved data.
       stale: false,
 
@@ -348,7 +351,7 @@ async function create(dataview) {
   // The data refreshed after a save is requested again once an open edit is cancelled.
   table.on('cellEditCancelled', () => {
     const saves = getSaveState(dataview);
-    if (!saves.stale || hasTableEdits(dataview)) return;
+    if (!saves.stale || saves.clearing || hasTableEdits(dataview)) return;
     saves.stale = false;
     refresh(dataview);
   });
@@ -440,8 +443,9 @@ function setData(data) {
 
   // The data must not be older than the last save, or discard edits. The data will be requested again once the edits have been saved.
   if (
-    (saves.refreshing && saves.next) ||
-    (this.query && hasDefaultSave(this) && isTableEditing(this))
+    !saves.clearing &&
+    ((saves.refreshing && saves.next) ||
+      (this.query && hasDefaultSave(this) && isTableEditing(this)))
   ) {
     saves.stale = true;
     return;
@@ -2288,8 +2292,11 @@ function clear_table(dataview) {
   return mapp.utils.html`<button class='flat primary-colour'
     onclick=${() => {
       // Clear edits and data. The table is kept for a tab which is shown again.
+      const saves = getSaveState(dataview);
+      saves.clearing = true;
       dataview.Tabulator?.clearCellEdited?.();
       dataview.setData?.([]);
+      saves.clearing = false;
       dataview.data = [];
 
       // If a function is defined in the toolbar, execute it.
