@@ -240,7 +240,7 @@
 
     // Get locale with list of layers from Workspace API.
     const locale = await mapp.utils.xhr(
-      `${host}/api/workspace/locale?locale=${document.head.dataset.locale || mapp.hooks.current.locale || locales[0].key}&layers=true`
+      `${host}/api/workspace/locale?locale=${encodeURIComponent(document.head.dataset.locale || mapp.hooks.current.locale || locales[0].key)}&layers=true`
     );
 
     if (!locale || locale instanceof Error) return alert("Unable to load locale");

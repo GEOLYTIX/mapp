@@ -221,9 +221,13 @@
 
     // Assign storedUser into mapp.user to overwrite custom user properties.
     // The account properties must always come from the host.
-    if (storedUser?.email) {
-      const { admin, roles, blocked, ...preferences } = storedUser;
-      mapp.user = { ...mapp.user, ...preferences };
+    if (storedUser?.email && storedUser.email === mapp.user?.email) {
+      const { session, authorization_provider, ...preferences } = storedUser;
+      mapp.user = {
+        ...preferences,
+        ...mapp.user,
+        language: preferences.language || mapp.user.language,
+      };
     }
 
     // Language as URL parameter will override user language.
@@ -309,7 +313,7 @@
 
     // Get locale with list of layers from Workspace API.
     locale = await mapp.utils.xhr(
-      `${mapp.host}/api/workspace/locale?locale=${locale}&layers=true`,
+      `${mapp.host}/api/workspace/locale?locale=${encodeURIComponent(locale)}&layers=true`,
     );
 
     // The host may respond with a login page.
@@ -328,9 +332,11 @@
       });
     }
 
-    if (mapp.user?.locale instanceof Object) {
-
-      Object.assign(locale, mapp.user?.locale)
+    // The stored locale must not remove the layers provided by the host.
+    if (mapp.user?.locale instanceof Object && !(locale instanceof Error)) {
+      const { layers } = locale;
+      Object.assign(locale, mapp.user.locale);
+      locale.layers ??= layers;
     }
 
     // Check whether the locale supports a userLocale

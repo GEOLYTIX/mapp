@@ -48,7 +48,7 @@ function i_like(entry) {
     const params = mapp.utils.queryParams({
       location: entry.location,
       query: entry.increment_query,
-      queryparams: { id: true, table: true, qID: true }
+      queryparams: { id: true }
     })
 
     const response = await mapp.utils.xhr(
@@ -99,14 +99,17 @@ We can now add the entry for the plugin and its atomic increment query template 
 
 The query template must be added to the templates of the workspace. The database will increment the count, so likes from different users at the same time are not lost.
 
+The table and the ID field are fixed in the template and can not be set by the request. The `layer` flag and the `${filter}` param restrict the update to locations which the user can access through the layer.
+
 ```json
 "increment_likes": {
-  "template": "UPDATE ${table} SET likes = COALESCE(likes, 0) + 1 WHERE ${qID} = %{id} RETURNING likes;",
+  "layer": true,
+  "template": "UPDATE locations SET likes = COALESCE(likes, 0) + 1 WHERE id = %{id} ${filter} RETURNING likes;",
   "value_only": true
 }
 ```
 
-The plugin will update the likes field of the location if the entry has no `increment_query`.
+The plugin will update the likes field of the location if the entry has no `increment_query`. The entry must have the `"edit": true` flag for the host to accept this update. Likes from different users at the same time may be lost, so the query template should be used for new layers.
 
 The like button should now be available in the locations view.
 

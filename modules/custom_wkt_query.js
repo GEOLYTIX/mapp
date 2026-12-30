@@ -16,13 +16,13 @@ function collectFields(value, fields = new Set()) {
 
 module.exports = _ => {
 
-    // The host may provide the layer object instead of the layer key.
-    const layerKey = _.layer?.key || _.layer;
-
-    const layer = _.workspace?.locales?.[_.locale]?.layers?.[layerKey];
+    // The host may provide the composed layer object instead of the layer key.
+    const layer = _.layer instanceof Object
+        ? _.layer
+        : _.workspace?.locales?.[_.locale]?.layers?.[_.layer];
 
     if (!layer) {
-        throw new Error(`Unknown layer: ${_.locale}/${layerKey}`);
+        throw new Error(`Unknown layer: ${_.locale}/${_.layer}`);
     }
 
     // Only a geometry configured in the workspace layer may be requested.
@@ -50,9 +50,12 @@ module.exports = _ => {
             if (!allowedFields.has(field)) {
                 throw new Error(`Disallowed field name: ${field}`);
             }
-            if (Object.hasOwn(templates, field) && templates[field]?.template) {
-                return templates[field].template;
-            }
+            // A field template provides a field expression. A query template is not a field.
+            const expression = _.fieldsMap?.get(field)
+                || (Object.hasOwn(templates, field) && templates[field]?.field);
+
+            if (expression && expression !== field) return expression;
+
             if (!IDENTIFIER_RE.test(field)) {
                 throw new Error(`Invalid field name: ${field}`);
             }
