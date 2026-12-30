@@ -336,7 +336,9 @@ function setData(data) {
     // Update the chartjs object.
     this.ChartJS.update();
   } else {
-    delete this.ChartJS.data;
+    // The chart must not show the previous data.
+    this.ChartJS.data = { datasets: [], labels: [] };
+    this.ChartJS.update();
   }
 
   // Execute setDataCallback method if defined as function.

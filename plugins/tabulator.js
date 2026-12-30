@@ -200,6 +200,28 @@ Tabulator.registerModule(StyleColumnsModule);
 
 const tableState = new WeakMap();
 
+// The state of saves must survive the recreation of a table.
+const saveState = new WeakMap();
+
+function getSaveState(dataview) {
+  if (!saveState.has(dataview)) {
+    saveState.set(dataview, {
+      // Number of updates requested after a save which have not settled.
+      refreshing: 0,
+
+      // The table data is older than the saved data.
+      stale: false,
+
+      // The last save completes once this promise is settled.
+      saving: Promise.resolve(),
+
+      // Map<cell, { cell, value }> with the last value being saved for each cell.
+      submitted: new Map(),
+    });
+  }
+  return saveState.get(dataview);
+}
+
 /**
 @function create
 @description
@@ -319,9 +341,10 @@ async function create(dataview) {
 
   // The data refreshed after a save is requested again once an open edit is cancelled.
   table.on('cellEditCancelled', () => {
-    if (!state.stale || hasTableEdits(dataview)) return;
-    state.stale = false;
-    dataview.update?.();
+    const saves = getSaveState(dataview);
+    if (!saves.stale || hasTableEdits(dataview)) return;
+    saves.stale = false;
+    refresh(dataview);
   });
 
   // Assign tabulator events from object.
@@ -384,17 +407,12 @@ function setData(data) {
     return;
   }
 
-  // The refresh after a save must not discard edits made while waiting.
-  if (state?.refresh) {
-    state.refresh = false;
+  const saves = getSaveState(this);
 
-    if (
-      hasTableEdits(this) ||
-      this.Tabulator.element.querySelector('.tabulator-editing')
-    ) {
-      state.stale = true;
-      return;
-    }
+  // The refresh after a save must not discard edits made while waiting.
+  if (saves.refreshing && isTableEditing(this)) {
+    saves.stale = true;
+    return;
   }
 
   // The display flag is not updated when a tab is shown again.
@@ -432,7 +450,7 @@ function setData(data) {
   // Set data to the tabulator object
   this.Tabulator.setData(data);
 
-  if (state) state.stale = false;
+  saves.stale = false;
 
   // The edited cells have been replaced.
   const saveBtn = this.toolbar?.save_edits && getSaveButton(this);
@@ -899,6 +917,36 @@ function hasTableEdits(_this) {
   return Boolean(_this.Tabulator?.getEditedCells?.().length);
 }
 
+function isTableEditing(_this) {
+  return Boolean(
+    hasTableEdits(_this) ||
+      _this.Tabulator?.element?.querySelector('.tabulator-editing')
+  );
+}
+
+// Returns the edited cells whose current value is not already being saved.
+function getUnsavedCells(_this) {
+  const { submitted } = getSaveState(_this);
+
+  return (_this.Tabulator?.getEditedCells?.() || []).filter(
+    (cell) => !submitted.has(cell) || submitted.get(cell).value !== cell.getValue()
+  );
+}
+
+// Edits are not discarded by the data from this update.
+async function refresh(_this, update = _this.update) {
+  if (typeof update !== 'function') return;
+
+  const saves = getSaveState(_this);
+  saves.refreshing++;
+
+  try {
+    await update.call(_this);
+  } finally {
+    saves.refreshing--;
+  }
+}
+
 /**
 @function inputEditor
 @description
@@ -923,7 +971,7 @@ function inputEditor(_this, type) {
     function close() {
       finished = true;
       cancel();
-      if (saveBtn) saveBtn.disabled = !hasTableEdits(_this);
+      if (saveBtn) saveBtn.disabled = !getUnsavedCells(_this).length;
     }
 
     function commit(el) {
@@ -942,7 +990,7 @@ function inputEditor(_this, type) {
       // The editor remains open if the value is rejected by a column validator.
       if (success(value) !== true) {
         finished = false;
-        if (saveBtn) saveBtn.disabled = !hasTableEdits(_this);
+        if (saveBtn) saveBtn.disabled = !getUnsavedCells(_this).length;
         return;
       }
 
@@ -1729,117 +1777,117 @@ The method will save the edited fields to the database.
 @property {Object} toolbar.save_edits.dependents_layers The dependent layers of the dataview, that should be reloaded after saving the data. These may be layers on the mapview, or layers defined in an infoj entry.
 */
 async function saveOnClick(e, _this) {
-  const state = tableState.get(_this.Tabulator);
-
-  // A later save must not overtake an earlier save of the same cell.
-  const previous = state?.saving;
-
-  const saving = (async () => {
-    await previous;
-    await saveEdits(e, _this, state);
-  })();
-
-  if (state) state.saving = saving.catch(() => {});
-
-  return saving;
-}
-
-async function saveEdits(e, _this, state) {
-  const saveParams = _this.toolbar.save_edits;
-  const saveTable = saveParams.table ?? _this.layer?.table;
+  const saves = getSaveState(_this);
+  const table = _this.Tabulator;
   const saveBtn = e?.target || getSaveButton(_this);
 
   // Disable the save button while saving
   if (saveBtn) saveBtn.disabled = true;
 
-  const editedCells = _this.Tabulator.getEditedCells();
+  // The values must be read when the button is clicked. Later edits are not saved.
+  const cells = getUnsavedCells(_this);
 
   // Deactivate save button if nothing was edited
-  if (!editedCells.length) return;
+  if (!cells.length) return;
+
+  const { requests, failedCount } = saveRequests(_this, cells);
+
+  for (const { cells } of requests) {
+    cells.forEach((item) => saves.submitted.set(item.cell, item));
+  }
+
+  // A later save must not overtake an earlier save of the same cell.
+  const saving = saves.saving.then(() =>
+    sendRequests(_this, { failedCount, requests, saveBtn, table })
+  );
+
+  saves.saving = saving.catch(() => {});
+
+  return saving;
+}
+
+/**
+@function saveRequests
+@description
+The saveRequests method creates the requests to save the values of edited table cells.
+
+The location_update template permits a single key for each jsonb value. The json fields are saved with a request each if the default template is used. A custom query will receive all values of a record in a single request.
+
+@param {Object} _this The dataview object
+@param {Array} cells The edited Tabulator cells.
+@returns {Object} The requests array, and the failedCount of cells which can not be saved.
+*/
+function saveRequests(_this, cells) {
+  const saveParams = _this.toolbar.save_edits;
+  const saveTable = saveParams.table ?? _this.layer?.table;
+  const baseQueryParams = saveParams.query_params || {};
+  const template =
+    baseQueryParams.template ?? saveParams.query ?? 'location_update';
 
   const baseLocationId = _this.location?.id ?? mapp.hooks?.current?.id;
   const useRowId =
     !saveParams.save_map &&
     (saveTable !== _this.layer?.table || Boolean(saveParams.id));
 
-  // Edited cells which can not be saved without a record ID.
+  // Edited cells which can not be saved.
   let failedCount = 0;
 
-  // Map<recordId, { id, body, cells, rowData }>
+  // Map<recordId, { id, values, rowData }>
   const records = new Map();
 
+  function addValue(id, rowData, value) {
+    if (id === undefined || id === null || id === '') {
+      if (value.cell) failedCount++;
+      return;
+    }
+
+    const key = String(id);
+    if (!records.has(key)) records.set(key, { id: key, rowData, values: [] });
+    records.get(key).values.push(value);
+  }
+
   if (saveParams.save_map) {
-    const rows = _this.Tabulator?.getRows?.() || [];
-    const rowBody = {};
-    rows.forEach((row) => {
-      const rowData = row.getData();
-      const keys = Object.keys(rowData);
-      const headerKey = keys[0];
+    // The value column for rows which have not been edited.
+    const valueField = cells[0].getField();
 
-      for (const key of keys) {
-        if (key && Object.hasOwn(saveParams.save_map, rowData[headerKey])) {
-          const mapped = saveParams.save_map[rowData[headerKey]];
-          const realField = typeof mapped === 'string' ? mapped : mapped?.field;
-          if (!realField) continue;
+    const editedFields = new Set();
 
-          // Build up body for if the pivoted table is from a json field
-          if (saveParams.save_json?.table_fields?.includes(realField)) {
-            rowBody[saveParams.save_json.field] ??= {};
-            rowBody[saveParams.save_json.field][realField] = rowData[key];
-          } else {
-            rowBody[realField] = rowData[key];
-          }
-        }
+    for (const cell of cells) {
+      const rowData = cell.getRow().getData();
+      const field = mappedField(saveParams.save_map, rowData);
+
+      // Only a single value can be saved for each mapped row.
+      if (!field || editedFields.has(field)) {
+        failedCount++;
+        continue;
       }
-    });
 
-    if (baseLocationId !== undefined && baseLocationId !== null) {
-      const recordKey = String(baseLocationId);
-      const body = saveParams.save_json
-        ? { [saveParams.save_json.field]: { jsonb: rowBody } }
-        : rowBody;
-      records.set(recordKey, {
-        id: recordKey,
-        body,
-        cells: editedCells.map((cell) => ({ cell, value: cell.getValue() })),
-        rowData: null,
-      });
-    } else {
-      failedCount++;
+      editedFields.add(field);
+      addValue(baseLocationId, null, { cell, field, value: cell.getValue() });
+    }
+
+    for (const row of _this.Tabulator.getRows()) {
+      const rowData = row.getData();
+      const field = mappedField(saveParams.save_map, rowData);
+
+      if (!field || editedFields.has(field)) continue;
+      if (!Object.hasOwn(rowData, valueField)) continue;
+
+      addValue(baseLocationId, null, { field, value: rowData[valueField] });
     }
   } else {
     const idField =
       findColumn(_this.table?.columns, saveParams.id)?.field || saveParams.id;
 
-    for (const cell of editedCells) {
-      const field = cell.getField();
-      const value = cell.getValue();
+    for (const cell of cells) {
       const rowData = cell.getRow().getData();
-      const recordId = useRowId ? rowData[idField] : baseLocationId;
+      const id = useRowId ? rowData[idField] : baseLocationId;
 
-      if (recordId === undefined || recordId === null || recordId === '') {
-        failedCount++;
-        continue;
-      }
-
-      const recordKey = String(recordId);
-
-      if (!records.has(recordKey)) {
-        records.set(recordKey, { id: recordKey, body: {}, cells: [], rowData });
-      }
-
-      const record = records.get(recordKey);
-      record.cells.push({ cell, value });
-
-      // Save field to a json field in the db or regular field
-      if (saveParams.save_json?.table_fields?.includes(field)) {
-        const field_key = saveParams.save_json.field;
-        record.body[field_key] ??= { jsonb: {} };
-        record.body[field_key].jsonb[field_key] ??= {};
-        record.body[field_key].jsonb[field_key][field] = value;
-      } else {
-        record.body[field] = value;
-      }
+      addValue(id, rowData, {
+        cell,
+        field: cell.getField(),
+        value: cell.getValue(),
+      });
     }
   }
 
@@ -1849,7 +1897,6 @@ async function saveEdits(e, _this, state) {
     _this.layer?.params?.layer_template ??
     _this.layer?.key ??
     mapp.hooks?.current?.layer;
-  const baseQueryParams = saveParams.query_params || {};
   const host = _this.host || mapp.host;
 
   const requests = [];
@@ -1859,8 +1906,7 @@ async function saveEdits(e, _this, state) {
       layer: layerKey,
       table: saveTable,
       ...baseQueryParams,
-      template:
-        baseQueryParams.template ?? saveParams.query ?? 'location_update',
+      template,
     };
 
     if (Array.isArray(saveParams.params)) {
@@ -1880,19 +1926,109 @@ async function saveEdits(e, _this, state) {
 
     requestQueryParams.id = record.id;
 
-    requests.push({
-      record,
-      params: mapp.utils.paramString(requestQueryParams),
+    const url = `${host}/api/query?${mapp.utils.paramString(requestQueryParams)}`;
+
+    const bodies =
+      template === 'location_update'
+        ? defaultBodies(_this, record.values)
+        : [customBody(saveParams, record.values)];
+
+    for (const { body, values } of bodies) {
+      requests.push({
+        body: JSON.stringify(body),
+        cells: values.filter(({ cell }) => cell),
+        url,
+      });
+    }
+  }
+
+  return { failedCount, requests };
+}
+
+function mappedField(save_map, rowData) {
+  // The first property of a pivoted row is the row header.
+  const header = Object.values(rowData)[0];
+
+  if (!Object.hasOwn(save_map, header)) return;
+
+  const mapped = save_map[header];
+
+  return typeof mapped === 'string' ? mapped : mapped?.field;
+}
+
+// The body for a custom query has the values for all fields.
+function customBody(saveParams, values) {
+  const body = {};
+  const json = saveParams.save_json;
+
+  // The jsonb value of a pivoted table includes the fields which are not json fields.
+  const target = saveParams.save_map && json ? {} : body;
+
+  for (const { field, value } of values) {
+    if (!json?.table_fields?.includes(field)) {
+      target[field] = value;
+    } else if (saveParams.save_map) {
+      target[json.field] ??= {};
+      target[json.field][field] = value;
+    } else {
+      target[json.field] ??= { jsonb: { [json.field]: {} } };
+      target[json.field].jsonb[json.field][field] = value;
+    }
+  }
+
+  return { body: target === body ? body : { [json.field]: { jsonb: target } }, values };
+}
+
+// The location_update template requires a request for each json field.
+function defaultBodies(_this, values) {
+  const json = _this.toolbar.save_edits.save_json;
+  const isJson = ({ field }) => json?.table_fields?.includes(field);
+
+  const plain = values.filter((value) => !isJson(value));
+
+  const bodies = [];
+
+  // Only requests with an edited value are required.
+  if (plain.some(({ cell }) => cell)) {
+    bodies.push({
+      body: Object.fromEntries(plain.map(({ field, value }) => [field, value])),
+      values: plain,
     });
   }
+
+  for (const item of values.filter((value) => isJson(value) && value.cell)) {
+    // The body key must be the field of the editable jsonb entry.
+    const entry = _this.layer?.infoj?.find(
+      (entry) =>
+        entry.edit &&
+        entry.field &&
+        entry.jsonb_field === json.field &&
+        entry.jsonb_key === item.field
+    );
+
+    bodies.push({
+      body: {
+        [entry?.field ?? json.field]: {
+          jsonb: { [json.field]: { [item.field]: item.value } },
+        },
+      },
+      values: [item],
+    });
+  }
+
+  return bodies;
+}
+
+async function sendRequests(_this, { failedCount, requests, saveBtn, table }) {
+  const saves = getSaveState(_this);
 
   const results = await Promise.all(
     requests.map(async (req) => {
       try {
         const response = await mapp.utils.xhr({
           method: 'POST',
-          url: `${host}/api/query?${req.params}`,
-          body: JSON.stringify(req.record.body),
+          url: req.url,
+          body: req.body,
         });
 
         if (response instanceof Error) {
@@ -1906,21 +2042,32 @@ async function saveEdits(e, _this, state) {
     })
   );
 
-  for (const result of results) {
-    if (result.ok) {
-      for (const { cell, value } of result.req.record.cells) {
-        // The cell may have been edited again while saving.
-        if (cell.getValue() !== value) continue;
-        cell.clearEdited();
-        cell.getElement().classList.remove('tabulator-edited');
-      }
-    } else {
+  // A row may have been removed, or the data replaced while saving.
+  const editedCells = new Set(
+    tableState.get(table)?.destroyed ? [] : table.getEditedCells()
+  );
+
+  for (const { error, ok, req } of results) {
+    for (const item of req.cells) {
+      const { cell, value } = item;
+
+      // The cell has been submitted again by a later save.
+      if (saves.submitted.get(cell) !== item) continue;
+      saves.submitted.delete(cell);
+
+      // The cell may have been edited again while saving.
+      if (!ok || !editedCells.has(cell) || cell.getValue() !== value) continue;
+      cell.clearEdited();
+      cell.getElement()?.classList.remove('tabulator-edited');
+    }
+
+    if (!ok) {
       failedCount += 1;
-      console.error(result.error);
+      console.error(error);
     }
   }
 
-  if (saveBtn) saveBtn.disabled = !hasTableEdits(_this);
+  if (saveBtn) saveBtn.disabled = !getUnsavedCells(_this).length;
 
   if (failedCount > 0) {
     mapp.ui.elements.alert({ text: mapp.dictionary.location_update_failed });
@@ -1932,10 +2079,27 @@ async function saveEdits(e, _this, state) {
 
   typeof _this.layer?.reload === 'function' && _this.layer.reload();
 
-  // The location view will update the dataview.
-  if (state && _this.location?.view) state.refresh = true;
+  const view = _this.location?.view;
+  const update = _this.update;
+  let refreshed = false;
 
-  _this.location?.view?.dispatchEvent(new Event('updateInfo'));
+  if (view && _this.dynamic && isTableEditing(_this)) {
+    // The location view would recreate the table and discard the edits.
+    saves.stale = true;
+  } else if (view) {
+    // The location view may update the dataview.
+    const guardedUpdate = () => {
+      refreshed = true;
+      return refresh(_this, update);
+    };
+
+    if (update) _this.update = guardedUpdate;
+    try {
+      view.dispatchEvent(new Event('updateInfo'));
+    } finally {
+      if (_this.update === guardedUpdate) _this.update = update;
+    }
+  }
 
   if (Array.isArray(_this.toolbar.save_edits.dependents_layers)) {
     _this.toolbar.save_edits.dependents_layers.forEach((layer) => {
@@ -1986,9 +2150,9 @@ async function saveEdits(e, _this, state) {
   }
 
   // The update would replace a cell which has been edited while saving.
-  if (hasTableEdits(_this)) return;
+  if (refreshed || hasTableEdits(_this)) return;
 
-  typeof _this.update === 'function' && _this.update();
+  refresh(_this);
 }
 
 /**
