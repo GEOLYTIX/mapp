@@ -295,12 +295,15 @@ function isoline_mapbox_location_entry(entry) {
     return;
   }
 
-  // Assign entry params to defaults
-  entry.params = {
-    btn_label: mapp.dictionary.travel_time_request,
-    ...defaultParams,
-    ...entry.params,
-  };
+  // Assign entry params to defaults.
+  // The panel elements are kept on a re-render and must share the params object with the request.
+  if (entry._params !== entry.params) {
+    entry._params = entry.params = {
+      btn_label: mapp.dictionary.travel_time_request,
+      ...defaultParams,
+      ...entry.params,
+    };
+  }
 
   entry.api_elements = [];
 
@@ -320,13 +323,7 @@ function isoline_mapbox_location_entry(entry) {
         )}
       <button
         class="flat wide bold primary-colour"
-        onclick=${() => {
-          entry.location.removeLayer(entry);
-          delete entry.value;
-          delete entry.error;
-          entry.disabled = false;
-          entry.show();
-        }}>${entry.params.btn_label}`,
+        onclick=${() => requestIsoline(entry)}>${entry.params.btn_label}`,
     });
 
     entry.api_elements.push(editDrawer);
@@ -334,7 +331,57 @@ function isoline_mapbox_location_entry(entry) {
 
   entry.api ??= entry_api;
 
-  return mapp.ui.locations.entries.geometry(entry);
+  const node = mapp.ui.locations.entries.geometry(entry);
+
+  // The panel has a button to request the isoline geometry.
+  if (entry.edit && entry.params.panel) return node;
+
+  entry.retry_btn = mapp.utils.html.node`<button
+    class='flat wide bold primary-colour'
+    onclick=${() => requestIsoline(entry)}>${entry.params.btn_label}`;
+
+  showRetry(entry);
+
+  return mapp.utils.html.node`${node}${entry.retry_btn}`;
+}
+
+/**
+@function requestIsoline
+
+@description
+The current isoline is removed before a new isoline is requested.
+
+@param {Object} entry The location infoj entry
+*/
+function requestIsoline(entry) {
+  entry.location.removeLayer(entry);
+  delete entry.value;
+  delete entry.error;
+  delete entry.unsaved;
+  entry.disabled = false;
+
+  const chkbox = entry.chkbox?.querySelector('input');
+  if (chkbox) chkbox.disabled = false;
+
+  showRetry(entry);
+  entry.show();
+}
+
+/**
+@function showRetry
+
+@description
+The retry button is only shown if the last isoline could not be created or saved.
+
+@param {Object} entry The location infoj entry
+*/
+function showRetry(entry) {
+  if (!entry.retry_btn) return;
+
+  // The value may have been replaced by an edit since.
+  const unsaved = entry.unsaved && entry.unsaved === entry.value;
+
+  entry.retry_btn.style.display = entry.error || unsaved ? '' : 'none';
 }
 
 /**
@@ -392,7 +439,7 @@ async function entry_api(entry = this) {
 
   const params = filterParams(entry.params);
 
-  await mapp.utils
+  const request = mapp.utils
     .xhr(
       `${entry.params.url}/${entry.params.profile}/${entry.params.lng},${
         entry.params.lat
@@ -401,6 +448,9 @@ async function entry_api(entry = this) {
     .then(async (response) => {
       // The location no longer exists.
       if (!entry.location.remove) return;
+
+      // A newer request replaces this response.
+      if (entry.request !== request) return;
 
       if (response instanceof Error) {
         mapp.ui.elements.alert({
@@ -432,12 +482,21 @@ async function entry_api(entry = this) {
       delete entry.error;
       entry.label = entry._label ?? entry.label;
 
+      // An earlier isoline must not be stored after this isoline.
+      await entry.saving;
+
+      if (!entry.location.remove) return;
+
+      if (entry.request !== request) return;
+
       // Assign feature geometry as new value, preserving holes and MultiPolygon parts.
       entry.value = transformGeometry(geometry, entry.srid);
 
+      delete entry.unsaved;
+
       const saved =
         entry.field &&
-        (await mapp.utils.xhr({
+        (await (entry.saving = mapp.utils.xhr({
           method: 'POST',
           url:
             `${entry.location.layer.mapview.host}/api/query?` +
@@ -453,26 +512,49 @@ async function entry_api(entry = this) {
           body: JSON.stringify({
             [entry.field]: entry.value,
           }),
-        }));
+        })));
+
+      if (!entry.location.remove || entry.request !== request) return;
 
       // The layer must be reloaded when the location is closed.
       if (entry.field) entry.location.layerStale = true;
 
       if (saved instanceof Error) {
+        // The isoline is displayed but the location has not been updated.
+        entry.unsaved = entry.value;
         mapp.ui.elements.alert({
           text: mapp.dictionary.location_update_failed,
         });
       }
     })
     .finally(async () => {
-      if (entry.dependents && !entry.error) {
+      if (!entry.location.remove || entry.request !== request) return;
+
+      const chkbox = entry.chkbox?.querySelector('input');
+      if (entry.error && chkbox) chkbox.checked = false;
+
+      showRetry(entry);
+
+      // The dependents rely on the stored isoline.
+      if (entry.dependents && !entry.error && !entry.unsaved) {
         await entry.location.syncFields(entry.dependents);
+
+        if (!entry.location.remove || entry.request !== request) return;
       }
+
       if (entry.blocking) {
         entry.location.view?.classList.remove('disabled');
         entry.location.view?.dispatchEvent(new Event('render'));
       }
     });
+
+  entry.request = request;
+
+  // Wait for a newer request which replaces this request.
+  for (let latest; latest !== entry.request; ) {
+    latest = entry.request;
+    await latest;
+  }
 }
 
 function transformRing(ring, srid) {
@@ -647,6 +729,8 @@ Coordinates array for the isochrone origin.
 The layer object for the drawing interaction.
 */
 function geometryFunction(coordinates, layer) {
+  const interaction = layer.mapview.interaction;
+
   layer.mapview.interaction.wait = true;
   layer.mapview.Map.getTargetElement().style.cursor = 'wait';
 
@@ -671,6 +755,9 @@ function geometryFunction(coordinates, layer) {
       )}`,
     )
     .then((response) => {
+      // The interaction has been finished or replaced.
+      if (layer.mapview.interaction !== interaction) return;
+
       if (response instanceof Error) {
         layer.mapview.Map.getTargetElement().style.cursor = 'crosshair';
         mapp.ui.elements.alert({
@@ -727,6 +814,7 @@ function geometryFunction(coordinates, layer) {
       // Set timeout to for the drawend popup to appear after async onchange event popup.
       setTimeout(
         () =>
+          layer.mapview.interaction === interaction &&
           layer.mapview.popup({
             coords:
               layer.mapview.interaction.vertices[
