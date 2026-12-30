@@ -741,6 +741,8 @@ DO $$
 DECLARE
     tpl        text;
     q          text;
+    before_v text;
+    after_v text;
     row_cnt    int;
     non_null_i int;
 BEGIN
@@ -766,6 +768,41 @@ BEGIN
     IF row_cnt <> 33 THEN
         RAISE EXCEPTION 'G10 empty catchment: expected 33 rows, got %', row_cnt;
     END IF;
+
+    -- One unknown component leaves the UK rate and index of its group unknown
+    BEGIN
+        UPDATE geodata.uk_glx_geodata_demog_national_totals_new
+        SET housetype_other = null, private_rented = null, social_grade_ab_uk = null, age_30to44_uk = null;
+        q := replace(replace(replace(tpl, '${table}', 'catchment_polys'), '${id_field}', 'id'), '%{id}', '1');
+        EXECUTE format('SELECT count(*) FROM (%s) t WHERE (uk IS NOT NULL OR index IS NOT NULL) AND measure IN (%L, %L, %L, %L, %L, %L, %L, %L, %L, %L)', q,
+            'House %', 'Flats %', 'Own Home %', 'Social Rented %', 'Private Rented %',
+            'Social Grade AB %', 'Social Grade C1 %', 'Social Grade C2 %', 'Social Grade DE %', 'Age 25 - 44 %') INTO row_cnt;
+        IF row_cnt <> 0 THEN
+            RAISE EXCEPTION 'G10 partly unknown national totals: % rates or indexes shown', row_cnt;
+        END IF;
+        RAISE EXCEPTION 'undo' USING ERRCODE = 'P9999';
+    EXCEPTION WHEN SQLSTATE 'P9999' THEN NULL;
+    END;
+
+    -- An area with an unknown component does not change the local shares
+    BEGIN
+        q := replace(replace(replace(tpl, '${table}', 'catchment_polys'), '${id_field}', 'id'), '%{id}', '1');
+        q := format('SELECT string_agg(measure || catchment, %L ORDER BY measure) FROM (%s) t WHERE measure IN (%L, %L, %L, %L)', ',', q,
+            'House %', 'Own Home %', 'Social Grade C1 %', 'Age 25 - 44 %');
+        EXECUTE q INTO before_v;
+        INSERT INTO geodata.uk_glx_geodata_oa_metrics_2021
+        SELECT (jsonb_populate_record(m, '{"housetype_other": null, "dwelling_privaterented": null, "abhrp": null, "age30to44": null}')).*
+        FROM geodata.uk_glx_geodata_oa_metrics_2021 m WHERE st_x(geom_p_3857) < 10;
+        UPDATE geodata.uk_glx_geodata_oa_metrics_2021
+        SET housetype_houses = housetype_houses * 7, dwelling_ownhome = dwelling_ownhome * 7, c1hrp = c1hrp * 7, age25to29 = age25to29 * 7
+        WHERE abhrp IS NULL;
+        EXECUTE q INTO after_v;
+        IF before_v IS NULL OR before_v IS DISTINCT FROM after_v THEN
+            RAISE EXCEPTION 'G10 incomplete area changed the shares: % / %', before_v, after_v;
+        END IF;
+        RAISE EXCEPTION 'undo' USING ERRCODE = 'P9999';
+    EXCEPTION WHEN SQLSTATE 'P9999' THEN NULL;
+    END;
 
     -- Unknown national age bands must not show as zero
     UPDATE geodata.uk_glx_geodata_demog_national_totals_new SET age_25to29_uk = null, age_30to44_uk = null;
