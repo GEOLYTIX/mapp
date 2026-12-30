@@ -810,10 +810,10 @@ async function entry_api(entry = this) {
             }),
           })));
 
-        if (!entry.location.remove || entry.request !== request) return;
-
         // The layer must be reloaded when the location is closed.
         if (entry.field) entry.location.layerStale = true;
+
+        if (!entry.location.remove || entry.request !== request) return;
 
         if (saved instanceof Error) {
           // The isoline is displayed but the location has not been updated.
