@@ -2138,6 +2138,11 @@ async function sendRequests(
     }
   }
 
+  // The reload may fail. The layer must be reloaded again when the location is closed.
+  if (_this.location && isCurrent() && results.some((result) => result.ok)) {
+    _this.location.layerStale = true;
+  }
+
   if (saveBtn) saveBtn.disabled = !getUnsavedCells(_this).length;
 
   if (failedCount > 0) {
