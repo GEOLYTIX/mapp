@@ -71,6 +71,9 @@ mapp.utils.routing.here = (route, mapview) => {
     route.xhr?.abort();
     delete route.xhr;
 
+    // The distance of the previous route must not be shown for the new waypoints.
+    delete route.val;
+
     // Remove existing routeLayer from map.
     if (route.L) {
       mapview.Map.removeLayer(route.L);
@@ -79,7 +82,6 @@ mapp.utils.routing.here = (route, mapview) => {
 
     // Redraw route on each waypoint.
     if (route.waypoints.length < 2) {
-      delete route.val;
       mapview.popup(null);
       return;
     }
