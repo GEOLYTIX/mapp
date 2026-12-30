@@ -197,12 +197,7 @@
           {
             "field": "rp_name",
             "title": "Name",
-            "headerFilter": "like",
-            "headerFilterParams": {
-              "placeholder": "Filter",
-              "layerFilter": true,
-              "type": "like"
-            }
+            "headerFilter": "like"
           },
           {
             "field": "rp_type",

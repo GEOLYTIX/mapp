@@ -133,15 +133,15 @@ from
                     sum(white) / NULLIF(sum(m.population_current :: numeric), 0) as white,
                     sum(carownership_perc :: numeric * hhd_current) / NULLIF(sum(m.hhd_current :: numeric), 0) as car_ownership,
                     sum(students) / NULLIF(sum(m.population_current :: numeric), 0) as students,
-                    sum(housetype_houses) / NULLIF(sum((COALESCE(housetype_houses, 0) + COALESCE(housetype_flats, 0) + COALESCE(housetype_other, 0)):: numeric), 0) as housetype_houses,
-                    sum(housetype_flats) / NULLIF(sum((COALESCE(housetype_houses, 0) + COALESCE(housetype_flats, 0) + COALESCE(housetype_other, 0)):: numeric), 0) as housetype_flats,
-                    sum(dwelling_ownhome) / NULLIF(sum((COALESCE(dwelling_ownhome, 0) + COALESCE(dwelling_socialrented, 0) + COALESCE(dwelling_privaterented, 0)):: numeric), 0) as dwelling_ownhome,
-                    sum(dwelling_socialrented) / NULLIF(sum((COALESCE(dwelling_ownhome, 0) + COALESCE(dwelling_socialrented, 0) + COALESCE(dwelling_privaterented, 0)):: numeric), 0) as dwelling_socialrented,
-                    sum(dwelling_privaterented) / NULLIF(sum((COALESCE(dwelling_ownhome, 0) + COALESCE(dwelling_socialrented, 0) + COALESCE(dwelling_privaterented, 0)):: numeric), 0) as dwelling_privaterented,
-                    sum(abhrp) / NULLIF(sum((COALESCE(abhrp, 0) + COALESCE(c1hrp, 0) + COALESCE(c2hrp, 0) + COALESCE(dehrp, 0)):: numeric), 0) as abhrp,
-                    sum(c1hrp) / NULLIF(sum((COALESCE(abhrp, 0) + COALESCE(c1hrp, 0) + COALESCE(c2hrp, 0) + COALESCE(dehrp, 0)):: numeric), 0) as c1hrp,
-                    sum(c2hrp) / NULLIF(sum((COALESCE(abhrp, 0) + COALESCE(c1hrp, 0) + COALESCE(c2hrp, 0) + COALESCE(dehrp, 0)):: numeric), 0) as c2hrp,
-                    sum(dehrp) / NULLIF(sum((COALESCE(abhrp, 0) + COALESCE(c1hrp, 0) + COALESCE(c2hrp, 0) + COALESCE(dehrp, 0)):: numeric), 0) as dehrp,
+                    sum(housetype_houses) FILTER (WHERE housetype_houses + housetype_flats + housetype_other IS NOT NULL) / NULLIF(sum((housetype_houses + housetype_flats + housetype_other):: numeric), 0) as housetype_houses,
+                    sum(housetype_flats) FILTER (WHERE housetype_houses + housetype_flats + housetype_other IS NOT NULL) / NULLIF(sum((housetype_houses + housetype_flats + housetype_other):: numeric), 0) as housetype_flats,
+                    sum(dwelling_ownhome) FILTER (WHERE dwelling_ownhome + dwelling_socialrented + dwelling_privaterented IS NOT NULL) / NULLIF(sum((dwelling_ownhome + dwelling_socialrented + dwelling_privaterented):: numeric), 0) as dwelling_ownhome,
+                    sum(dwelling_socialrented) FILTER (WHERE dwelling_ownhome + dwelling_socialrented + dwelling_privaterented IS NOT NULL) / NULLIF(sum((dwelling_ownhome + dwelling_socialrented + dwelling_privaterented):: numeric), 0) as dwelling_socialrented,
+                    sum(dwelling_privaterented) FILTER (WHERE dwelling_ownhome + dwelling_socialrented + dwelling_privaterented IS NOT NULL) / NULLIF(sum((dwelling_ownhome + dwelling_socialrented + dwelling_privaterented):: numeric), 0) as dwelling_privaterented,
+                    sum(abhrp) FILTER (WHERE abhrp + c1hrp + c2hrp + dehrp IS NOT NULL) / NULLIF(sum((abhrp + c1hrp + c2hrp + dehrp):: numeric), 0) as abhrp,
+                    sum(c1hrp) FILTER (WHERE abhrp + c1hrp + c2hrp + dehrp IS NOT NULL) / NULLIF(sum((abhrp + c1hrp + c2hrp + dehrp):: numeric), 0) as c1hrp,
+                    sum(c2hrp) FILTER (WHERE abhrp + c1hrp + c2hrp + dehrp IS NOT NULL) / NULLIF(sum((abhrp + c1hrp + c2hrp + dehrp):: numeric), 0) as c2hrp,
+                    sum(dehrp) FILTER (WHERE abhrp + c1hrp + c2hrp + dehrp IS NOT NULL) / NULLIF(sum((abhrp + c1hrp + c2hrp + dehrp):: numeric), 0) as dehrp,
                     sum(case when oac_supergroup = 1 then hhd_current else 0 end) / NULLIF(sum(m.hhd_current :: numeric), 0) as oac_supergroup_1,
                     sum(case when oac_supergroup = 2 then hhd_current else 0 end) / NULLIF(sum(m.hhd_current :: numeric), 0) as oac_supergroup_2,
                     sum(case when oac_supergroup = 3 then hhd_current else 0 end) / NULLIF(sum(m.hhd_current :: numeric), 0) as oac_supergroup_3,
@@ -151,10 +151,10 @@ from
                     sum(case when oac_supergroup = 7 then hhd_current else 0 end) / NULLIF(sum(m.hhd_current :: numeric), 0) as oac_supergroup_7,
                     sum(case when oac_supergroup = 8 then hhd_current else 0 end) / NULLIF(sum(m.hhd_current :: numeric), 0) as oac_supergroup_8,
                     round(sum(age0to17)::numeric / NULLIF(sum(population_current)::numeric, 0), 3) AS age_under_18,
-                    round(sum(COALESCE(age18to19 + age20to24, age18to19, age20to24))::numeric / NULLIF(sum(population_current)::numeric, 0), 3) AS age_18to24,
-                    round(sum(COALESCE(age25to29 + age30to44, age25to29, age30to44))::numeric / NULLIF(sum(population_current)::numeric, 0), 3) AS age_25to44,
+                    round(sum(age18to19 + age20to24)::numeric / NULLIF((sum(population_current) FILTER (WHERE age18to19 + age20to24 IS NOT NULL))::numeric, 0), 3) AS age_18to24,
+                    round(sum(age25to29 + age30to44)::numeric / NULLIF((sum(population_current) FILTER (WHERE age25to29 + age30to44 IS NOT NULL))::numeric, 0), 3) AS age_25to44,
                     round(sum(age45to59)::numeric / NULLIF(sum(population_current)::numeric, 0), 3)                           AS age_45to59,
-                    round(sum(COALESCE(age60to74 + age75plus, age60to74, age75plus))::numeric / NULLIF(sum(population_current)::numeric, 0), 3) AS age_60plus
+                    round(sum(age60to74 + age75plus)::numeric / NULLIF((sum(population_current) FILTER (WHERE age60to74 + age75plus IS NOT NULL))::numeric, 0), 3) AS age_60plus
                 from geodata.uk_glx_geodata_oa_metrics_2021 m
                     join ${table} s on  st_intersects(s.geom_3857, m.geom_p_3857)
                 where
@@ -190,14 +190,14 @@ from
                     ),
                     round(
                     houses / NULLIF(
-                        (COALESCE(houses, 0) + COALESCE(flats, 0) + COALESCE(housetype_other, 0)):: numeric,
+                        (houses + flats + housetype_other):: numeric,
                         0
                     ) * 100,
                     1
                     ),
                     round(
                     flats / NULLIF(
-                        (COALESCE(houses, 0) + COALESCE(flats, 0) + COALESCE(housetype_other, 0)):: numeric,
+                        (houses + flats + housetype_other):: numeric,
                         0
                     ) * 100,
                     1
@@ -205,7 +205,7 @@ from
                     round(
                     ownhome / NULLIF(
                         (
-                        COALESCE(ownhome, 0) + COALESCE(social_rented, 0) + COALESCE(private_rented, 0)
+                        ownhome + social_rented + private_rented
                         ):: numeric,
                         0
                     ) * 100,
@@ -214,7 +214,7 @@ from
                     round(
                     social_rented / NULLIF(
                         (
-                        COALESCE(ownhome, 0) + COALESCE(social_rented, 0) + COALESCE(private_rented, 0)
+                        ownhome + social_rented + private_rented
                         ):: numeric,
                         0
                     ) * 100,
@@ -223,7 +223,7 @@ from
                     round(
                     private_rented / NULLIF(
                         (
-                        COALESCE(ownhome, 0) + COALESCE(social_rented, 0) + COALESCE(private_rented, 0)
+                        ownhome + social_rented + private_rented
                         ):: numeric,
                         0
                     ) * 100,
@@ -232,7 +232,7 @@ from
                     round(
                     social_grade_ab_uk / NULLIF(
                         (
-                        COALESCE(social_grade_ab_uk, 0) + COALESCE(social_grade_c1_uk, 0) + COALESCE(social_grade_c2_uk, 0) + COALESCE(social_grade_de_uk, 0)
+                        social_grade_ab_uk + social_grade_c1_uk + social_grade_c2_uk + social_grade_de_uk
                         ):: numeric,
                         0
                     ) * 100,
@@ -241,7 +241,7 @@ from
                     round(
                     social_grade_c1_uk / NULLIF(
                         (
-                        COALESCE(social_grade_ab_uk, 0) + COALESCE(social_grade_c1_uk, 0) + COALESCE(social_grade_c2_uk, 0) + COALESCE(social_grade_de_uk, 0)
+                        social_grade_ab_uk + social_grade_c1_uk + social_grade_c2_uk + social_grade_de_uk
                         ):: numeric,
                         0
                     ) * 100,
@@ -250,7 +250,7 @@ from
                     round(
                     social_grade_c2_uk / NULLIF(
                         (
-                        COALESCE(social_grade_ab_uk, 0) + COALESCE(social_grade_c1_uk, 0) + COALESCE(social_grade_c2_uk, 0) + COALESCE(social_grade_de_uk, 0)
+                        social_grade_ab_uk + social_grade_c1_uk + social_grade_c2_uk + social_grade_de_uk
                         ):: numeric,
                         0
                     ) * 100,
@@ -259,7 +259,7 @@ from
                     round(
                     social_grade_de_uk / NULLIF(
                         (
-                        COALESCE(social_grade_ab_uk, 0) + COALESCE(social_grade_c1_uk, 0) + COALESCE(social_grade_c2_uk, 0) + COALESCE(social_grade_de_uk, 0)
+                        social_grade_ab_uk + social_grade_c1_uk + social_grade_c2_uk + social_grade_de_uk
                         ):: numeric,
                         0
                     ) * 100,
@@ -282,7 +282,7 @@ from
                     1
                     ),
                     round(
-                    COALESCE(age_25to29_uk + age_30to44_uk, age_25to29_uk, age_30to44_uk) / NULLIF(population_current :: numeric, 0) * 100,
+                    (age_25to29_uk + age_30to44_uk) / NULLIF(population_current :: numeric, 0) * 100,
                     1
                     ),
                     round(
