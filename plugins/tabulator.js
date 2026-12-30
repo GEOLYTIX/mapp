@@ -220,6 +220,10 @@ function getSaveState(dataview) {
 
       // Map<cell, { cell, value }> with the last value being saved for each cell.
       submitted: new Map(),
+
+      // The activate method of a tab, while replaced after a save.
+      activate: undefined,
+      activateTimer: undefined,
     });
   }
   return saveState.get(dataview);
@@ -978,7 +982,10 @@ function parseDecimalComma(text) {
   if (!/^[+-]?(\d+([.,]\d*)?|[.,]\d+)(e[+-]?\d+)?$/i.test(text)) return;
   if (/^[+-]?[1-9]\d{0,2}\.\d{3}$/.test(text)) return;
 
-  return Number(text.replace(',', '.'));
+  const number = Number(text.replace(',', '.'));
+
+  // A number which is too large would be stored as null.
+  if (Number.isFinite(number)) return number;
 }
 
 /**
@@ -2159,7 +2166,7 @@ async function sendRequests(
   const current = isCurrent();
 
   const view = current && _this.location?.view;
-  const { dynamic, update } = _this;
+  const { update } = _this;
   let refreshed = false;
 
   if (view) {
@@ -2171,14 +2178,21 @@ async function sendRequests(
 
     if (update) _this.update = guardedUpdate;
 
-    // The location view would recreate the table and discard later edits.
-    if (dynamic) _this.dynamic = false;
+    // The location view would recreate the table and discard later edits, either immediately or once its queryCheck has returned.
+    const flags = {};
+    for (const key of ['dynamic', 'queryCheck']) {
+      if (!_this[key]) continue;
+      flags[key] = _this[key];
+      _this[key] = false;
+    }
+
+    keepTab(_this);
 
     try {
       view.dispatchEvent(new Event('updateInfo'));
     } finally {
       if (_this.update === guardedUpdate) _this.update = update;
-      if (dynamic) _this.dynamic = dynamic;
+      Object.assign(_this, flags);
     }
   }
 
@@ -2234,6 +2248,24 @@ async function sendRequests(
   if (!current || refreshed || hasTableEdits(_this)) return;
 
   refresh(_this);
+}
+
+// A tab shown by the location view after a save is activated with a delay. The table must not be recreated or requested again.
+function keepTab(_this) {
+  if (!_this.tab?.parentElement || typeof _this.activate !== 'function') return;
+
+  const saves = getSaveState(_this);
+
+  saves.activate ??= _this.activate;
+  clearTimeout(saves.activateTimer);
+
+  _this.activate = () => _this.btnRow?.style.setProperty('display', 'flex');
+
+  // The delay of the tabview is up to 500ms.
+  saves.activateTimer = setTimeout(() => {
+    _this.activate = saves.activate;
+    saves.activate = undefined;
+  }, 600);
 }
 
 /**
