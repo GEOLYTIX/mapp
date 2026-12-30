@@ -126,14 +126,28 @@ mapp.utils.routing.here = (route, mapview) => {
         return;
       }
 
-      if (!response?.routes?.[0]?.sections?.[0]?.summary) {
+      const section = response?.routes?.[0]?.sections?.[0];
+
+      let decoded;
+      try {
+        // Decode the section.polyline
+        decoded = mapp.utils.here.decodeIsoline(section.polyline);
+      } catch {
+        // The route has no valid polyline.
+      }
+
+      if (
+        !(decoded?.polyline.length > 1) ||
+        !Number.isFinite(section.summary?.length) ||
+        (route.duration && !Number.isFinite(section.summary.duration))
+      ) {
         console.warn('Unable to process Here route.');
         return;
       }
 
       // Compute converted route section distance.
       let val = await mapp.utils.convert(
-        response.routes[0].sections[0].summary.length,
+        section.summary.length,
         route,
       );
 
@@ -143,7 +157,7 @@ mapp.utils.routing.here = (route, mapview) => {
       if (route.duration) {
         // Convert route section duration into route.duration key-value.
         const duration = await mapp.utils.convert(
-          response.routes[0].sections[0].summary.duration,
+          section.summary.duration,
           { units: 'seconds', convertTo: route.duration },
         );
 
@@ -156,11 +170,6 @@ mapp.utils.routing.here = (route, mapview) => {
 
       // Redraw mapview popup.
       route.popup();
-
-      // Decode the section.polyline
-      const decoded = mapp.utils.here.decodeIsoline(
-        response.routes[0].sections[0].polyline,
-      );
 
       // Reverse coordinate order in decoded polyline.
       decoded.polyline.forEach((p) => p.reverse());

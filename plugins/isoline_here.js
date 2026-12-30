@@ -845,7 +845,10 @@ async function entry_api(entry = this) {
       if (!entry.location.remove || entry.request !== request) return;
 
       const chkbox = entry.chkbox?.querySelector('input');
-      if (entry.error && chkbox) chkbox.checked = false;
+      if (entry.error && chkbox) {
+        chkbox.checked = false;
+        chkbox.disabled = true;
+      }
 
       showRetry(entry);
 
@@ -1273,6 +1276,7 @@ An array of decoded and transformed isoline coordinates.
 function decodePolylines(isolines, srid) {
   const transformRing = (encoded) => {
     const decoded = mapp.utils.here.decodeIsoline(encoded, true);
+    if (decoded.polyline.length < 3) throw new Error('Invalid isoline ring.');
     if (String(srid) === '4326') {
       return decoded.polyline.map((coord) => [...coord]);
     }
@@ -1430,6 +1434,18 @@ function geometryFunction(coordinates, layer) {
           }),
         100,
       );
+    })
+    .catch((err) => {
+      // The response could not be decoded or transformed.
+      console.error(err);
+
+      if (layer.mapview.interaction !== interaction) return;
+
+      layer.mapview.interaction.finish();
+      mapp.ui.elements.alert({
+        title: mapp.dictionary.travel_time_request,
+        text: mapp.dictionary.failed_to_generate_isoline_alert,
+      });
     });
 }
 

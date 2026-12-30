@@ -106,20 +106,33 @@ function mapboxRouting(route, mapview) {
         return;
       }
 
-      if (!response?.routes?.[0]?.geometry) {
+      const mapboxRoute = response?.routes?.[0];
+
+      let geometry;
+      try {
+        geometry = mapboxPolyline.toGeoJSON(mapboxRoute.geometry);
+      } catch {
+        // The route has no valid polyline.
+      }
+
+      if (
+        !(geometry?.coordinates?.length > 1) ||
+        !Number.isFinite(mapboxRoute.distance) ||
+        (route.duration && !Number.isFinite(mapboxRoute.duration))
+      ) {
         console.warn('Unable to process Mapbox route.');
         return;
       }
 
       // Compute converted route section distance.
-      let val = await mapp.utils.convert(response.routes[0].distance, route);
+      let val = await mapp.utils.convert(mapboxRoute.distance, route);
 
       if (currentRequest !== requestId) return;
 
       // Add route duration to display value.
       if (route.duration) {
         // Convert route section duration into route.duration key-value.
-        const duration = await mapp.utils.convert(response.routes[0].duration, {
+        const duration = await mapp.utils.convert(mapboxRoute.duration, {
           units: 'seconds',
           convertTo: route.duration,
         });
@@ -137,7 +150,7 @@ function mapboxRouting(route, mapview) {
       // Create routeLayer with linestring geometry from polyline coordinates.
       route.L = mapview.geoJSON({
         zIndex: Infinity,
-        geometry: mapboxPolyline.toGeoJSON(response.routes[0].geometry),
+        geometry: geometry,
         dataProjection: '4326',
 
         // Assign style from route entry.

@@ -547,7 +547,10 @@ async function entry_api(entry = this) {
       if (!entry.location.remove || entry.request !== request) return;
 
       const chkbox = entry.chkbox?.querySelector('input');
-      if (entry.error && chkbox) chkbox.checked = false;
+      if (entry.error && chkbox) {
+        chkbox.checked = false;
+        chkbox.disabled = true;
+      }
 
       showRetry(entry);
 
@@ -579,6 +582,17 @@ async function entry_api(entry = this) {
   }
 }
 
+// An isoline without an area must not be stored.
+function checkRings({ coordinates, type }) {
+  const polygons = { MultiPolygon: coordinates, Polygon: [coordinates] }[type];
+
+  for (const polygon of polygons || []) {
+    if (!polygon?.length || polygon.some((ring) => !(ring?.length > 2))) {
+      throw new Error('Invalid isoline ring.');
+    }
+  }
+}
+
 function transformRing(ring, srid) {
   if (String(srid) === '4326') {
     return ring.map((coord) => [...coord]);
@@ -589,6 +603,8 @@ function transformRing(ring, srid) {
 }
 
 function transformGeometry(geometry, srid) {
+  checkRings(geometry);
+
   if (geometry.type === 'Polygon') {
     return {
       type: 'Polygon',
@@ -804,6 +820,8 @@ function geometryFunction(coordinates, layer) {
         return;
       }
 
+      checkRings(geometry);
+
       const feature = layer.mapview.interaction.format.readFeature(
         {
           type: 'Feature',
@@ -847,5 +865,17 @@ function geometryFunction(coordinates, layer) {
           }),
         100,
       );
+    })
+    .catch((err) => {
+      // The response could not be decoded or transformed.
+      console.error(err);
+
+      if (layer.mapview.interaction !== interaction) return;
+
+      layer.mapview.interaction.finish();
+      mapp.ui.elements.alert({
+        title: mapp.dictionary.travel_time_request,
+        text: mapp.dictionary.failed_to_generate_isoline_alert,
+      });
     });
 }
