@@ -448,11 +448,15 @@ function setData(data) {
 
   const saves = getSaveState(this);
 
-  // The data must not be older than the last save, or discard edits. The data will be requested again once the edits have been saved.
+  // The data must not be older than the last save. A later refresh is already queued.
+  if (!saves.clearing && saves.refreshing && saves.next) return;
+
+  // The data must not discard edits. The data will be requested again once the edits have been saved.
   if (
     !saves.clearing &&
-    ((saves.refreshing && saves.next) ||
-      (this.query && hasDefaultSave(this) && isTableEditing(this)))
+    this.query &&
+    hasDefaultSave(this) &&
+    isTableEditing(this)
   ) {
     saves.stale = true;
     return;
@@ -1052,8 +1056,17 @@ function commitEdit(_this, edit, value, success) {
   const saveBtn = getSaveButton(_this);
   if (saveBtn) saveBtn.disabled = false;
 
+  // A custom method may find the edits by their class.
+  const { classList } = edit.cell.getElement();
+  const mark =
+    !hasDefaultSave(_this) && !classList.contains('tabulator-edited');
+  if (mark) classList.add('tabulator-edited');
+
   try {
-    if (success(value) !== true) return false;
+    if (success(value) !== true) {
+      if (mark) classList.remove('tabulator-edited');
+      return false;
+    }
     recordEdit(_this, edit);
   } finally {
     saves.commit = undefined;
@@ -2116,6 +2129,8 @@ function saveRequests(_this, edits) {
       )
     ) {
       failedCount++;
+      // The record will have the other value. The original value must be saved if it is restored.
+      value.edit.baseline = undefined;
       return;
     }
 
@@ -2134,6 +2149,7 @@ function saveRequests(_this, edits) {
       // Only a single value can be saved for each mapped row.
       if (!field || editedFields.has(field)) {
         failedCount++;
+        edit.baseline = undefined;
         continue;
       }
 
