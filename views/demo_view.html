@@ -332,11 +332,10 @@
       });
     }
 
-    // The stored locale must not remove the layers provided by the host.
+    // The stored locale must not replace the layers provided by the host.
     if (mapp.user?.locale instanceof Object && !(locale instanceof Error)) {
-      const { layers } = locale;
-      Object.assign(locale, mapp.user.locale);
-      locale.layers ??= layers;
+      const { layers, ...preferences } = mapp.user.locale;
+      Object.assign(locale, preferences);
     }
 
     // Check whether the locale supports a userLocale
