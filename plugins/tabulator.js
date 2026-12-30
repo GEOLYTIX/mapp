@@ -221,10 +221,13 @@ function getSaveState(dataview) {
       // The last save completes once this promise is settled.
       saving: Promise.resolve(),
 
-      // Array<{ cell, column, row }> of the changed cells which have not been saved. The edited cells of Tabulator include cells with an unchanged value, but not the cells of a row which has been rendered again.
+      // Array<{ baseline, cell, field, rowData, value }> of the values changed with the number, text, and list editors which have not been saved.
       edits: [],
 
-      // Map<edit, { cell, value }> with the last value being saved for each edit.
+      // The edit being committed by an editor.
+      commit: undefined,
+
+      // Map<edit, item> with the last request item for each edit which is being saved.
       submitted: new Map(),
     });
   }
@@ -276,16 +279,10 @@ async function create(dataview) {
   };
   tableState.set(table, state);
 
-  // No event is dispatched if an editor is closed with an unchanged value.
-  const editorObserver = new MutationObserver(() => {
-    if (dataview.Tabulator === table) refreshStale(dataview);
-  });
-
   table.on('tableDestroyed', () => {
     state.destroyed = true;
     state.hasPending = false;
     state.pendingData = undefined;
-    editorObserver.disconnect();
     if (dataview.Tabulator === table) {
       dataview.resizeObserver?.disconnect();
     }
@@ -350,27 +347,22 @@ async function create(dataview) {
     dataview.resizeObserver.observe(dataview.target);
   }
 
-  // Native editors don't enable the save button.
-  table.on('cellEdited', (cell) => {
-    trackEdit(dataview, cell);
-    const saveBtn = getSaveButton(dataview);
-    if (!saveBtn) return;
-    saveBtn.disabled = false;
-    cell.getElement().classList.add('tabulator-edited');
+  // The edit must be recorded before other events are called.
+  table.on('cellEdited', () => {
+    const { commit } = getSaveState(dataview);
+    if (commit) recordEdit(dataview, commit);
   });
 
-  editorObserver.observe(table.element, {
-    attributeFilter: ['class'],
-  });
+  // Data may have been deferred while the editor was open.
+  table.on('cellEditCancelled', () => refreshStale(dataview));
 
   // The edits of a removed row can not be saved.
   table.on('rowDeleted', (row) => {
     if (dataview.Tabulator !== table) return;
     const saves = getSaveState(dataview);
-    saves.edits = saves.edits.filter((edit) => edit.row !== row);
-
-    if (!hasDefaultSave(dataview)) return;
-    getSaveButton(dataview).disabled = !getUnsavedCells(dataview).length;
+    const removed = addRowData(new Set(), table, row.getData());
+    saves.edits = saves.edits.filter((edit) => !removed.has(edit.rowData));
+    updateSaveButton(dataview);
     refreshStale(dataview);
   });
 
@@ -508,8 +500,7 @@ function setData(data) {
   this.Tabulator.setData(data);
 
   // The edited cells have been replaced.
-  const saveBtn = this.toolbar?.save_edits && getSaveButton(this);
-  if (saveBtn) saveBtn.disabled = true;
+  updateSaveButton(this);
 
   this.data = data;
 
@@ -968,36 +959,100 @@ function getSaveButton(_this) {
   );
 }
 
-function trackEdit(_this, cell) {
-  // The value may have been set by a script.
-  if (!cell.isEdited()) return;
-
-  const { edits } = getSaveState(_this);
-  const row = cell.getRow();
-  const column = cell.getColumn();
-  const edit = edits.find((edit) => edit.row === row && edit.column === column);
-
-  if (edit) Object.assign(edit, { cell, replaced: false });
-  else edits.push({ cell, column, row });
+// The value is assigned to nested objects for a field with separators.
+function fieldValue(table, rowData, field) {
+  const separator = table.options?.nestedFieldSeparator;
+  if (!separator || !field.includes(separator)) return rowData[field];
+  return field
+    .split(separator)
+    .reduce((value, key) => value?.[key], rowData);
 }
 
+// The data of a row, and of its children in a tree.
+function addRowData(rows, table, rowData) {
+  rows.add(rowData);
+  const children =
+    table.options?.dataTree && rowData[table.options.dataTreeChildField];
+  if (Array.isArray(children)) {
+    children.forEach((child) => addRowData(rows, table, child));
+  }
+  return rows;
+}
+
+// The value is read after the editor has been closed since it may be modified by a mutator or an event.
+function recordEdit(_this, commit) {
+  const { baseline, cell, field, rowData } = commit;
+  const saves = getSaveState(_this);
+  const value = fieldValue(_this.Tabulator, rowData, field);
+
+  let edit = saves.edits.find(
+    (edit) => edit.rowData === rowData && edit.field === field
+  );
+
+  if (!edit) {
+    edit = { baseline, field, rowData };
+    saves.edits.push(edit);
+  }
+
+  Object.assign(edit, { cell, value });
+
+  // The value of a cell may be recorded repeatedly for a commit.
+  commit.baseline = edit.baseline;
+
+  // The value has been changed back. A value which is being saved must be saved again.
+  const unchanged = value === edit.baseline && !saves.submitted.has(edit);
+  if (unchanged) removeEdit(saves, edit);
+  else cell.getElement()?.classList?.add('tabulator-edited');
+
+  updateSaveButton(_this);
+
+  // A custom method is responsible for the edits of its table.
+  const saveBtn = getSaveButton(_this);
+  if (saveBtn && !hasDefaultSave(_this)) saveBtn.disabled = false;
+}
+
+function removeEdit(saves, edit) {
+  saves.edits = saves.edits.filter((item) => item !== edit);
+
+  // The element is removed if the row has been rendered again.
+  const element = edit.cell.getElement();
+  if (!element) return;
+  element.classList.remove('tabulator-edited');
+  edit.cell.clearEdited();
+}
+
+// Returns true unless the value has been rejected by a column validator.
+function commitEdit(_this, edit, value, success) {
+  const saves = getSaveState(_this);
+  saves.commit = edit;
+
+  try {
+    if (success(value) !== true) return false;
+    recordEdit(_this, edit);
+  } finally {
+    saves.commit = undefined;
+  }
+
+  refreshStale(_this);
+  return true;
+}
+
+// The row data is the same object if a row is rendered again.
 function getEdits(_this) {
   const saves = getSaveState(_this);
   const table = _this.Tabulator;
 
   if (!table || tableState.get(table)?.destroyed) return [];
+  if (!saves.edits.length) return saves.edits;
 
-  saves.edits = saves.edits.filter((edit) => {
-    const cell = edit.row.getCell(edit.column);
+  const rows = new Set();
+  table.getRows().forEach((row) => addRowData(rows, table, row.getData()));
 
-    // The column has been removed.
-    if (!cell) return false;
+  const fields = new Set(table.getColumns().map((col) => col.getField()));
 
-    // The cells of a row are replaced if the row is rendered again, eg. as a tree is expanded.
-    if (cell !== edit.cell) Object.assign(edit, { cell, replaced: true });
-
-    return edit.replaced || cell.isEdited();
-  });
+  saves.edits = saves.edits.filter(
+    ({ field, rowData }) => rows.has(rowData) && fields.has(field)
+  );
 
   return saves.edits;
 }
@@ -1006,30 +1061,34 @@ function hasTableEdits(_this) {
   return Boolean(getEdits(_this).length);
 }
 
+// The editors of Tabulator are not saved.
 function isTableEditing(_this) {
   return Boolean(
     hasTableEdits(_this) ||
-      _this.Tabulator?.element?.querySelector('.tabulator-editing')
+      _this.Tabulator?.element?.querySelector(
+        '.tabulator-editing [data-id^=tabulator-edit-]'
+      )
   );
 }
 
-// Returns the edited cells whose current value is not already being saved.
-function getUnsavedCells(_this) {
+// Returns the edits whose current value is not already being saved.
+function getUnsavedEdits(_this) {
   const { submitted } = getSaveState(_this);
 
-  return getEdits(_this)
-    .filter(
-      (edit) =>
-        !submitted.has(edit) ||
-        submitted.get(edit).value !== edit.cell.getValue()
-    )
-    .map(({ cell }) => cell);
+  return getEdits(_this).filter(
+    (edit) => !submitted.has(edit) || submitted.get(edit).committed !== edit.value
+  );
+}
+
+function updateSaveButton(_this) {
+  if (!hasDefaultSave(_this)) return;
+  getSaveButton(_this).disabled = !getUnsavedEdits(_this).length;
 }
 
 // Data which was not set because of an edit is requested again once there are no more edits.
 function refreshStale(_this) {
   const saves = getSaveState(_this);
-  if (!saves.stale || saves.clearing || isTableEditing(_this)) return;
+  if (!saves.stale || isTableEditing(_this)) return;
   saves.stale = false;
   refresh(_this);
 }
@@ -1104,7 +1163,14 @@ function inputEditor(_this, type) {
     // A native number input drops the decimal comma without notice.
     const decimalComma = type === 'number' && hasDecimalComma(entry);
 
-    let value = cell.getValue() ?? '';
+    const edit = {
+      baseline: cell.getValue(),
+      cell,
+      field,
+      rowData: cell.getRow().getData(),
+    };
+
+    let value = edit.baseline ?? '';
 
     if (decimalComma) {
       const number = Number.parseFloat(value);
@@ -1123,7 +1189,6 @@ function inputEditor(_this, type) {
     function close() {
       finished = true;
       cancel();
-      if (saveBtn) saveBtn.disabled = !getUnsavedCells(_this).length;
     }
 
     function commit(el) {
@@ -1142,14 +1207,7 @@ function inputEditor(_this, type) {
       finished = true;
 
       // The editor remains open if the value is rejected by a column validator.
-      if (success(value) !== true) {
-        finished = false;
-        if (saveBtn) saveBtn.disabled = !getUnsavedCells(_this).length;
-        return;
-      }
-
-      cell.getElement().classList.add('tabulator-edited');
-      if (saveBtn) saveBtn.disabled = false;
+      finished = commitEdit(_this, edit, value, success);
     }
 
     const input = mapp.utils.html.node`
@@ -1221,7 +1279,12 @@ The save button will be enabled if it is disabled.
 */
 function list(_this) {
   return (cell, onRendered, success, cancel, editorParams) => {
-    const saveBtn = getSaveButton(_this);
+    const edit = {
+      baseline: cell.getValue(),
+      cell,
+      field: cell.getColumn().getField(),
+      rowData: cell.getRow().getData(),
+    };
     const dropdown = mapp.utils.html.node`<div class='ul-parent'>
       ${mapp.ui.elements.dropdown({
         data_id: 'tabulator-edit-select',
@@ -1257,13 +1320,7 @@ function list(_this) {
       if (value === cell.getValue()) return cancel();
 
       // Set the cell value to the selected option
-      if (success(value) !== true) return;
-
-      if (saveBtn) {
-        saveBtn.disabled = false;
-      }
-
-      cell.getElement().classList.add('tabulator-edited');
+      commitEdit(_this, edit, value, success);
     }
   };
 }
@@ -1535,6 +1592,9 @@ function remove_row(_this) {
             _this?.layer.reload();
           });
       } else {
+        // The deferred data is requested with the update.
+        getSaveState(_this).stale = false;
+
         // Remove the row from the table
         row.delete();
 
@@ -1949,20 +2009,15 @@ async function saveOnClick(e, _this) {
   if (saveBtn) saveBtn.disabled = true;
 
   // The values must be read when the button is clicked. Later edits are not saved.
-  const cells = getUnsavedCells(_this);
+  const edits = getUnsavedEdits(_this);
 
   // Deactivate save button if nothing was edited
-  if (!cells.length) return;
+  if (!edits.length) return;
 
-  const { requests, failedCount } = saveRequests(_this, cells);
+  const { requests, failedCount } = saveRequests(_this, edits);
 
-  const edits = new Map(getEdits(_this).map((edit) => [edit.cell, edit]));
-
-  for (const { cells } of requests) {
-    for (const item of cells) {
-      item.edit = edits.get(item.cell);
-      saves.submitted.set(item.edit, item);
-    }
+  for (const { items } of requests) {
+    items.forEach((item) => saves.submitted.set(item.edit, item));
   }
 
   // A later save must not overtake an earlier save of the same cell.
@@ -1983,10 +2038,10 @@ The saveRequests method creates the requests to save the values of edited table 
 The location_update template permits a single key for each jsonb value. The json fields are saved with a request each if the default template is used. A custom query will receive all values of a record in a single request.
 
 @param {Object} _this The dataview object
-@param {Array} cells The edited Tabulator cells.
-@returns {Object} The requests array, and the failedCount of cells which can not be saved.
+@param {Array} edits The recorded edits.
+@returns {Object} The requests array, and the failedCount of edits which can not be saved.
 */
-function saveRequests(_this, cells) {
+function saveRequests(_this, edits) {
   const saveParams = _this.toolbar.save_edits;
   const saveTable = saveParams.table ?? _this.layer?.table;
   const baseQueryParams = saveParams.query_params || {};
@@ -1998,7 +2053,15 @@ function saveRequests(_this, cells) {
     !saveParams.save_map &&
     (saveTable !== _this.layer?.table || Boolean(saveParams.id));
 
-  // Edited cells which can not be saved.
+  // The value shown in the table is saved.
+  const editItem = (edit, field) => ({
+    committed: edit.value,
+    edit,
+    field,
+    value: fieldValue(_this.Tabulator, edit.rowData, edit.field),
+  });
+
+  // Edits which can not be saved.
   let failedCount = 0;
 
   // Map<recordId, { id, values, rowData }>
@@ -2006,7 +2069,7 @@ function saveRequests(_this, cells) {
 
   function addValue(id, rowData, value) {
     if (id === undefined || id === null || id === '') {
-      if (value.cell) failedCount++;
+      if (value.edit) failedCount++;
       return;
     }
 
@@ -2017,13 +2080,12 @@ function saveRequests(_this, cells) {
 
   if (saveParams.save_map) {
     // The value column for rows which have not been edited.
-    const valueField = cells[0].getField();
+    const valueField = edits[0].field;
 
     const editedFields = new Set();
 
-    for (const cell of cells) {
-      const rowData = cell.getRow().getData();
-      const field = mappedField(saveParams.save_map, rowData);
+    for (const edit of edits) {
+      const field = mappedField(saveParams.save_map, edit.rowData);
 
       // Only a single value can be saved for each mapped row.
       if (!field || editedFields.has(field)) {
@@ -2032,7 +2094,7 @@ function saveRequests(_this, cells) {
       }
 
       editedFields.add(field);
-      addValue(baseLocationId, null, { cell, field, value: cell.getValue() });
+      addValue(baseLocationId, null, editItem(edit, field));
     }
 
     // A custom query receives the values of all mapped rows.
@@ -2052,15 +2114,11 @@ function saveRequests(_this, cells) {
     const idField =
       findColumn(_this.table?.columns, saveParams.id)?.field || saveParams.id;
 
-    for (const cell of cells) {
-      const rowData = cell.getRow().getData();
+    for (const edit of edits) {
+      const { field, rowData } = edit;
       const id = useRowId ? rowData[idField] : baseLocationId;
 
-      addValue(id, rowData, {
-        cell,
-        field: cell.getField(),
-        value: cell.getValue(),
-      });
+      addValue(id, rowData, editItem(edit, field));
     }
   }
 
@@ -2109,7 +2167,7 @@ function saveRequests(_this, cells) {
     for (const { body, values } of bodies) {
       requests.push({
         body: JSON.stringify(body),
-        cells: values.filter(({ cell }) => cell),
+        items: values.filter(({ edit }) => edit),
         url,
       });
     }
@@ -2222,18 +2280,18 @@ async function sendRequests(
   const edits = new Set(getEdits(_this));
 
   for (const { error, ok, req } of results) {
-    for (const item of req.cells) {
-      const { edit, value } = item;
+    for (const item of req.items) {
+      const { committed, edit, value } = item;
+
+      if (ok) edit.baseline = value;
 
       // The cell has been submitted again by a later save.
       if (saves.submitted.get(edit) !== item) continue;
       saves.submitted.delete(edit);
 
       // The cell may have been edited again while saving.
-      if (!ok || !edits.has(edit) || edit.cell.getValue() !== value) continue;
-      saves.edits = saves.edits.filter((item) => item !== edit);
-      edit.cell.clearEdited();
-      edit.cell.getElement()?.classList.remove('tabulator-edited');
+      if (!ok || !edits.has(edit) || edit.value !== committed) continue;
+      removeEdit(saves, edit);
     }
 
     if (!ok) {
@@ -2242,12 +2300,12 @@ async function sendRequests(
     }
   }
 
+  if (saveBtn) saveBtn.disabled = !getUnsavedEdits(_this).length;
+
   // The reload may fail. The layer must be reloaded again when the location is closed.
   if (_this.location && isCurrent() && results.some((result) => result.ok)) {
     _this.location.layerStale = true;
   }
-
-  if (saveBtn) saveBtn.disabled = !getUnsavedCells(_this).length;
 
   if (failedCount > 0) {
     mapp.ui.elements.alert({ text: mapp.dictionary.location_update_failed });
@@ -2363,7 +2421,6 @@ function clear_table(dataview) {
       const saves = getSaveState(dataview);
       saves.clearing = true;
       try {
-        dataview.Tabulator?.clearCellEdited?.();
         dataview.setData?.([]);
       } finally {
         saves.clearing = false;
