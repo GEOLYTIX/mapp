@@ -800,6 +800,19 @@ BEGIN
         IF before_v IS NULL OR before_v IS DISTINCT FROM after_v THEN
             RAISE EXCEPTION 'G10 incomplete area changed the shares: % / %', before_v, after_v;
         END IF;
+        -- An area without a population must not add to the age shares
+        q := replace(replace(replace(tpl, '${table}', 'catchment_polys'), '${id_field}', 'id'), '%{id}', '1');
+        q := format('SELECT string_agg(measure || catchment, %L ORDER BY measure) FROM (%s) t WHERE measure IN (%L, %L, %L)', ',', q,
+            'Age 18 -24 %', 'Age 25 - 44 %', 'Age 60+ %');
+        DELETE FROM geodata.uk_glx_geodata_oa_metrics_2021 WHERE abhrp IS NULL;
+        EXECUTE q INTO before_v;
+        INSERT INTO geodata.uk_glx_geodata_oa_metrics_2021
+        SELECT (jsonb_populate_record(m, '{"population_current": null}')).*
+        FROM geodata.uk_glx_geodata_oa_metrics_2021 m WHERE st_x(geom_p_3857) < 10;
+        EXECUTE q INTO after_v;
+        IF before_v NOT LIKE '%18%25%60%' OR before_v IS DISTINCT FROM after_v THEN
+            RAISE EXCEPTION 'G10 area without population changed the age shares: % / %', before_v, after_v;
+        END IF;
         RAISE EXCEPTION 'undo' USING ERRCODE = 'P9999';
     EXCEPTION WHEN SQLSTATE 'P9999' THEN NULL;
     END;

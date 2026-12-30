@@ -151,10 +151,10 @@ from
                     sum(case when oac_supergroup = 7 then hhd_current else 0 end) / NULLIF(sum(m.hhd_current :: numeric), 0) as oac_supergroup_7,
                     sum(case when oac_supergroup = 8 then hhd_current else 0 end) / NULLIF(sum(m.hhd_current :: numeric), 0) as oac_supergroup_8,
                     round(sum(age0to17)::numeric / NULLIF(sum(population_current)::numeric, 0), 3) AS age_under_18,
-                    round(sum(age18to19 + age20to24)::numeric / NULLIF((sum(population_current) FILTER (WHERE age18to19 + age20to24 IS NOT NULL))::numeric, 0), 3) AS age_18to24,
-                    round(sum(age25to29 + age30to44)::numeric / NULLIF((sum(population_current) FILTER (WHERE age25to29 + age30to44 IS NOT NULL))::numeric, 0), 3) AS age_25to44,
+                    round((sum(age18to19 + age20to24) FILTER (WHERE population_current IS NOT NULL))::numeric / NULLIF((sum(population_current) FILTER (WHERE age18to19 + age20to24 IS NOT NULL))::numeric, 0), 3) AS age_18to24,
+                    round((sum(age25to29 + age30to44) FILTER (WHERE population_current IS NOT NULL))::numeric / NULLIF((sum(population_current) FILTER (WHERE age25to29 + age30to44 IS NOT NULL))::numeric, 0), 3) AS age_25to44,
                     round(sum(age45to59)::numeric / NULLIF(sum(population_current)::numeric, 0), 3)                           AS age_45to59,
-                    round(sum(age60to74 + age75plus)::numeric / NULLIF((sum(population_current) FILTER (WHERE age60to74 + age75plus IS NOT NULL))::numeric, 0), 3) AS age_60plus
+                    round((sum(age60to74 + age75plus) FILTER (WHERE population_current IS NOT NULL))::numeric / NULLIF((sum(population_current) FILTER (WHERE age60to74 + age75plus IS NOT NULL))::numeric, 0), 3) AS age_60plus
                 from geodata.uk_glx_geodata_oa_metrics_2021 m
                     join ${table} s on  st_intersects(s.geom_3857, m.geom_p_3857)
                 where
