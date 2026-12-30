@@ -221,7 +221,10 @@ function getSaveState(dataview) {
       // The last save completes once this promise is settled.
       saving: Promise.resolve(),
 
-      // Map<cell, { cell, value }> with the last value being saved for each cell.
+      // Array<{ cell, column, row }> of the changed cells which have not been saved. The edited cells of Tabulator include cells with an unchanged value, but not the cells of a row which has been rendered again.
+      edits: [],
+
+      // Map<edit, { cell, value }> with the last value being saved for each edit.
       submitted: new Map(),
     });
   }
@@ -263,6 +266,7 @@ async function create(dataview) {
   });
 
   dataview.Tabulator = table;
+  getSaveState(dataview).edits = [];
 
   const state = {
     built: false,
@@ -272,10 +276,16 @@ async function create(dataview) {
   };
   tableState.set(table, state);
 
+  // No event is dispatched if an editor is closed with an unchanged value.
+  const editorObserver = new MutationObserver(() => {
+    if (dataview.Tabulator === table) refreshStale(dataview);
+  });
+
   table.on('tableDestroyed', () => {
     state.destroyed = true;
     state.hasPending = false;
     state.pendingData = undefined;
+    editorObserver.disconnect();
     if (dataview.Tabulator === table) {
       dataview.resizeObserver?.disconnect();
     }
@@ -342,18 +352,26 @@ async function create(dataview) {
 
   // Native editors don't enable the save button.
   table.on('cellEdited', (cell) => {
+    trackEdit(dataview, cell);
     const saveBtn = getSaveButton(dataview);
     if (!saveBtn) return;
     saveBtn.disabled = false;
     cell.getElement().classList.add('tabulator-edited');
   });
 
-  // The data refreshed after a save is requested again once an open edit is cancelled.
-  table.on('cellEditCancelled', () => {
+  editorObserver.observe(table.element, {
+    attributeFilter: ['class'],
+  });
+
+  // The edits of a removed row can not be saved.
+  table.on('rowDeleted', (row) => {
+    if (dataview.Tabulator !== table) return;
     const saves = getSaveState(dataview);
-    if (!saves.stale || saves.clearing || hasTableEdits(dataview)) return;
-    saves.stale = false;
-    refresh(dataview);
+    saves.edits = saves.edits.filter((edit) => edit.row !== row);
+
+    if (!hasDefaultSave(dataview)) return;
+    getSaveButton(dataview).disabled = !getUnsavedCells(dataview).length;
+    refreshStale(dataview);
   });
 
   // Assign tabulator events from object.
@@ -483,10 +501,11 @@ function setData(data) {
   // Make an array of data if not already an array.
   data &&= Array.isArray(data) ? data : [data];
 
+  saves.stale = false;
+  saves.edits = [];
+
   // Set data to the tabulator object
   this.Tabulator.setData(data);
-
-  saves.stale = false;
 
   // The edited cells have been replaced.
   const saveBtn = this.toolbar?.save_edits && getSaveButton(this);
@@ -949,8 +968,42 @@ function getSaveButton(_this) {
   );
 }
 
+function trackEdit(_this, cell) {
+  // The value may have been set by a script.
+  if (!cell.isEdited()) return;
+
+  const { edits } = getSaveState(_this);
+  const row = cell.getRow();
+  const column = cell.getColumn();
+  const edit = edits.find((edit) => edit.row === row && edit.column === column);
+
+  if (edit) Object.assign(edit, { cell, replaced: false });
+  else edits.push({ cell, column, row });
+}
+
+function getEdits(_this) {
+  const saves = getSaveState(_this);
+  const table = _this.Tabulator;
+
+  if (!table || tableState.get(table)?.destroyed) return [];
+
+  saves.edits = saves.edits.filter((edit) => {
+    const cell = edit.row.getCell(edit.column);
+
+    // The column has been removed.
+    if (!cell) return false;
+
+    // The cells of a row are replaced if the row is rendered again, eg. as a tree is expanded.
+    if (cell !== edit.cell) Object.assign(edit, { cell, replaced: true });
+
+    return edit.replaced || cell.isEdited();
+  });
+
+  return saves.edits;
+}
+
 function hasTableEdits(_this) {
-  return Boolean(_this.Tabulator?.getEditedCells?.().length);
+  return Boolean(getEdits(_this).length);
 }
 
 function isTableEditing(_this) {
@@ -964,9 +1017,21 @@ function isTableEditing(_this) {
 function getUnsavedCells(_this) {
   const { submitted } = getSaveState(_this);
 
-  return (_this.Tabulator?.getEditedCells?.() || []).filter(
-    (cell) => !submitted.has(cell) || submitted.get(cell).value !== cell.getValue()
-  );
+  return getEdits(_this)
+    .filter(
+      (edit) =>
+        !submitted.has(edit) ||
+        submitted.get(edit).value !== edit.cell.getValue()
+    )
+    .map(({ cell }) => cell);
+}
+
+// Data which was not set because of an edit is requested again once there are no more edits.
+function refreshStale(_this) {
+  const saves = getSaveState(_this);
+  if (!saves.stale || saves.clearing || isTableEditing(_this)) return;
+  saves.stale = false;
+  refresh(_this);
 }
 
 // Edits are not discarded by the data from this update. Updates are requested one at a time to prevent an older response from replacing a newer one.
@@ -1872,7 +1937,6 @@ The method will save the edited fields to the database.
 */
 async function saveOnClick(e, _this) {
   const saves = getSaveState(_this);
-  const table = _this.Tabulator;
   const location = _this.location;
   const saveBtn = e?.target || getSaveButton(_this);
 
@@ -1892,13 +1956,18 @@ async function saveOnClick(e, _this) {
 
   const { requests, failedCount } = saveRequests(_this, cells);
 
+  const edits = new Map(getEdits(_this).map((edit) => [edit.cell, edit]));
+
   for (const { cells } of requests) {
-    cells.forEach((item) => saves.submitted.set(item.cell, item));
+    for (const item of cells) {
+      item.edit = edits.get(item.cell);
+      saves.submitted.set(item.edit, item);
+    }
   }
 
   // A later save must not overtake an earlier save of the same cell.
   const saving = saves.saving.then(() =>
-    sendRequests(_this, { failedCount, isCurrent, requests, saveBtn, table })
+    sendRequests(_this, { failedCount, isCurrent, requests, saveBtn })
   );
 
   saves.saving = saving.catch(() => {});
@@ -2125,7 +2194,7 @@ function defaultBodies(_this, values) {
 
 async function sendRequests(
   _this,
-  { failedCount, isCurrent, requests, saveBtn, table }
+  { failedCount, isCurrent, requests, saveBtn }
 ) {
   const saves = getSaveState(_this);
 
@@ -2150,22 +2219,21 @@ async function sendRequests(
   );
 
   // A row may have been removed, or the data replaced while saving.
-  const editedCells = new Set(
-    tableState.get(table)?.destroyed ? [] : table.getEditedCells()
-  );
+  const edits = new Set(getEdits(_this));
 
   for (const { error, ok, req } of results) {
     for (const item of req.cells) {
-      const { cell, value } = item;
+      const { edit, value } = item;
 
       // The cell has been submitted again by a later save.
-      if (saves.submitted.get(cell) !== item) continue;
-      saves.submitted.delete(cell);
+      if (saves.submitted.get(edit) !== item) continue;
+      saves.submitted.delete(edit);
 
       // The cell may have been edited again while saving.
-      if (!ok || !editedCells.has(cell) || cell.getValue() !== value) continue;
-      cell.clearEdited();
-      cell.getElement()?.classList.remove('tabulator-edited');
+      if (!ok || !edits.has(edit) || edit.cell.getValue() !== value) continue;
+      saves.edits = saves.edits.filter((item) => item !== edit);
+      edit.cell.clearEdited();
+      edit.cell.getElement()?.classList.remove('tabulator-edited');
     }
 
     if (!ok) {
@@ -2289,9 +2357,12 @@ function clear_table(dataview) {
       // Clear edits and data. The table is kept for a tab which is shown again.
       const saves = getSaveState(dataview);
       saves.clearing = true;
-      dataview.Tabulator?.clearCellEdited?.();
-      dataview.setData?.([]);
-      saves.clearing = false;
+      try {
+        dataview.Tabulator?.clearCellEdited?.();
+        dataview.setData?.([]);
+      } finally {
+        saves.clearing = false;
+      }
       dataview.data = [];
 
       // If a function is defined in the toolbar, execute it.
