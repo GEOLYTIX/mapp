@@ -75,6 +75,7 @@ function mapboxRouting(route, mapview) {
     delete route.xhr;
 
     // The distance of the previous route must not be shown for the new waypoints.
+    if (route.val) mapview.popup(null);
     delete route.val;
 
     // Remove existing routeLayer from map.
