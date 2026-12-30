@@ -512,6 +512,9 @@
             row.update({ approved: true, failedattempts: 0 });
           }
 
+          // The host assigns a new approver which is not part of the response.
+          if (queue === 'approved' && confirmedValue) row.update({ approved_by: null });
+
           row.reformat();
 
           if (field === 'blocked') userTable.refreshFilter();
