@@ -220,9 +220,6 @@ function getSaveState(dataview) {
 
       // Map<cell, { cell, value }> with the last value being saved for each cell.
       submitted: new Map(),
-
-      // Edits must not be replaced by the data which is requested after a save, or after the table has been created.
-      protect: false,
     });
   }
   return saveState.get(dataview);
@@ -359,12 +356,6 @@ async function create(dataview) {
   // Assign tabulator events from object.
   mapp.ui.utils.tabulator.events(dataview);
 
-  const saves = getSaveState(dataview);
-
-  // The data may be requested after the table has been created with the existing data.
-  const protect =
-    !state.hasPending && Boolean(dataview.query) && hasDefaultSave(dataview);
-
   // Flush buffered data or initial dataview.data.
   if (state.hasPending) {
     dataview.setData(state.pendingData);
@@ -373,15 +364,17 @@ async function create(dataview) {
   } else if (dataview.data) {
     dataview.setData(dataview.data);
   }
-
-  saves.protect = protect;
 }
 
-// A custom on_save method is responsible for the edits of its table.
+// The edits can be saved with the default method. A custom on_save method is responsible for the edits of its table.
 function hasDefaultSave(dataview) {
   const save_edits = dataview.toolbar?.save_edits;
 
-  return Boolean(save_edits) && typeof save_edits.on_save !== 'function';
+  return (
+    Boolean(save_edits) &&
+    typeof save_edits.on_save !== 'function' &&
+    Boolean(getSaveButton(dataview))
+  );
 }
 
 // A table with edits which have not been saved, or whose saved data is being requested, must not be created again.
@@ -445,10 +438,10 @@ function setData(data) {
 
   const saves = getSaveState(this);
 
-  // The data must not discard edits made while waiting, or be older than the last save.
+  // The data must not be older than the last save, or discard edits. The data will be requested again once the edits have been saved.
   if (
     (saves.refreshing && saves.next) ||
-    ((saves.refreshing || saves.protect) && isTableEditing(this))
+    (this.query && hasDefaultSave(this) && isTableEditing(this))
   ) {
     saves.stale = true;
     return;
@@ -490,7 +483,6 @@ function setData(data) {
   this.Tabulator.setData(data);
 
   saves.stale = false;
-  saves.protect = false;
 
   // The edited cells have been replaced.
   const saveBtn = this.toolbar?.save_edits && getSaveButton(this);
@@ -1894,9 +1886,6 @@ async function saveOnClick(e, _this) {
   // Deactivate save button if nothing was edited
   if (!cells.length) return;
 
-  // Data requested before the edits have been saved must not replace them.
-  saves.protect = Boolean(_this.query);
-
   const { requests, failedCount } = saveRequests(_this, cells);
 
   for (const { cells } of requests) {
@@ -2293,9 +2282,10 @@ The table will be cleared and an existing tab will be removed the tabview.
 function clear_table(dataview) {
   return mapp.utils.html`<button class='flat primary-colour'
     onclick=${() => {
-      // Clear data and edits
-      dataview.data = [];
+      // Clear edits and data. The table is kept for a tab which is shown again.
       dataview.Tabulator?.clearCellEdited?.();
+      dataview.setData?.([]);
+      dataview.data = [];
 
       // If a function is defined in the toolbar, execute it.
       if (typeof dataview.toolbar.clear_table === 'function') {
