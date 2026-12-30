@@ -6,37 +6,37 @@ TARGET_RP AS (
 ),
 
 LOCATION_RAW AS (
-    SELECT DISTINCT ON ((elem->>'month')::date)
-        (elem->>'month')::date AS month_date,
+    SELECT DISTINCT ON (date_trunc('month', (elem->>'month')::date))
+        date_trunc('month', (elem->>'month')::date)::date AS month_date,
         NULLIF(elem->>'yoy', '')::numeric AS yoy
     FROM TARGET_RP r
-    CROSS JOIN LATERAL jsonb_array_elements(COALESCE(NULLIF(r.json_array::jsonb, 'null'), '[]')) AS elem
+    CROSS JOIN LATERAL jsonb_array_elements(COALESCE(NULLIF(r.json_array::jsonb, 'null'), '[]')) WITH ORDINALITY AS e(elem, ord)
     WHERE NULLIF(elem->>'month', '') IS NOT NULL
-    ORDER BY (elem->>'month')::date
+    ORDER BY date_trunc('month', (elem->>'month')::date), (elem->>'month')::date DESC, ord DESC
 ),
 
 REGION_RAW AS (
-    SELECT DISTINCT ON ((elem->>'month')::date)
-        (elem->>'month')::date AS month_date,
+    SELECT DISTINCT ON (date_trunc('month', (elem->>'month')::date))
+        date_trunc('month', (elem->>'month')::date)::date AS month_date,
         NULLIF(elem->>'yoy', '')::numeric AS yoy
     FROM TARGET_RP r
     INNER JOIN geodata.uk_glx_geodata_retail_place_footfall_tracker_aggregate a
         ON a.agg_value = r.gor
-    CROSS JOIN LATERAL jsonb_array_elements(COALESCE(NULLIF(a.json_array::jsonb, 'null'), '[]')) AS elem
+    CROSS JOIN LATERAL jsonb_array_elements(COALESCE(NULLIF(a.json_array::jsonb, 'null'), '[]')) WITH ORDINALITY AS e(elem, ord)
     WHERE NULLIF(elem->>'month', '') IS NOT NULL
-    ORDER BY (elem->>'month')::date
+    ORDER BY date_trunc('month', (elem->>'month')::date), (elem->>'month')::date DESC, ord DESC
 ),
 
 RP_TYPE_RAW AS (
-    SELECT DISTINCT ON ((elem->>'month')::date)
-        (elem->>'month')::date AS month_date,
+    SELECT DISTINCT ON (date_trunc('month', (elem->>'month')::date))
+        date_trunc('month', (elem->>'month')::date)::date AS month_date,
         NULLIF(elem->>'yoy', '')::numeric AS yoy
     FROM TARGET_RP r
     INNER JOIN geodata.uk_glx_geodata_retail_place_footfall_tracker_aggregate a
         ON a.agg_value = r.type
-    CROSS JOIN LATERAL jsonb_array_elements(COALESCE(NULLIF(a.json_array::jsonb, 'null'), '[]')) AS elem
+    CROSS JOIN LATERAL jsonb_array_elements(COALESCE(NULLIF(a.json_array::jsonb, 'null'), '[]')) WITH ORDINALITY AS e(elem, ord)
     WHERE NULLIF(elem->>'month', '') IS NOT NULL
-    ORDER BY (elem->>'month')::date
+    ORDER BY date_trunc('month', (elem->>'month')::date), (elem->>'month')::date DESC, ord DESC
 ),
 
 CALENDAR AS (

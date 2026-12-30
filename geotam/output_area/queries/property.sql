@@ -3,7 +3,8 @@ WITH totals AS (
         housetype_houses::numeric AS housetype_houses,
         housetype_flats::numeric AS housetype_flats,
         housetype_other::numeric AS housetype_other,
-        NULLIF((COALESCE(housetype_houses, 0) + COALESCE(housetype_flats, 0) + COALESCE(housetype_other, 0))::numeric, 0) AS total
+        -- The total is null if any category is unknown. Shares of the known categories would be overstated.
+        NULLIF((housetype_houses + housetype_flats + housetype_other)::numeric, 0) AS total
     FROM ${table}
     WHERE id = %{id}
 ),

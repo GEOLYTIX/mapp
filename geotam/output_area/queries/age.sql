@@ -8,7 +8,8 @@ WITH totals AS (
         age45to59::numeric AS age45to59,
         age60to74::numeric AS age60to74,
         age75plus::numeric AS age75plus,
-        NULLIF((COALESCE(age0to17, 0) + COALESCE(age18to19, 0) + COALESCE(age20to24, 0) + COALESCE(age25to29, 0) + COALESCE(age30to44, 0) + COALESCE(age45to59, 0) + COALESCE(age60to74, 0) + COALESCE(age75plus, 0))::numeric, 0) AS total
+        -- The total is null if any category is unknown. Shares of the known categories would be overstated.
+        NULLIF((age0to17 + age18to19 + age20to24 + age25to29 + age30to44 + age45to59 + age60to74 + age75plus)::numeric, 0) AS total
     FROM ${table}
     WHERE id = %{id}
 ),

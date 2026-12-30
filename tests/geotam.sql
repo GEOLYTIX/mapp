@@ -332,7 +332,7 @@ CREATE TEMP TABLE oa_g7_int (
 );
 
 INSERT INTO oa_g7_int VALUES
-    -- 1: one null bucket per distribution (integer schema)
+    -- 1: one null bucket per distribution -> no row, the shares are unknown
     (1,
         NULL, 1, 1, 1,
         NULL, 25, 50, 25,
@@ -368,17 +368,17 @@ DECLARE
 BEGIN
     FOR case_rec IN
         SELECT * FROM (VALUES
-            ('social',    1, 'social single null',      '[null, 33, 33, 33]'::jsonb),
+            ('social',    1, 'social single null',      NULL::jsonb),
             ('social',    2, 'social all null',         NULL::jsonb),
             ('social',    3, 'social all zero',         NULL::jsonb),
             ('social',    4, 'social int shares',       '[50, 25, 20, 5]'::jsonb),
-            ('ownership', 1, 'ownership single null',   '[null, 25, 50, 25]'::jsonb),
+            ('ownership', 1, 'ownership single null',   NULL::jsonb),
             ('ownership', 2, 'ownership all null',      NULL::jsonb),
-            ('property',  1, 'property single null',    '[60, 40, null]'::jsonb),
+            ('property',  1, 'property single null',    NULL::jsonb),
             ('property',  2, 'property all null',       NULL::jsonb),
             ('property',  3, 'property all zero',       NULL::jsonb),
             ('property',  4, 'property int shares',     '[50, 30, 20]'::jsonb),
-            ('age',       1, 'age single null',         '[null, 10, 10, 10, 20, 20, 20, 10]'::jsonb),
+            ('age',       1, 'age single null',         NULL::jsonb),
             ('age',       2, 'age all null',            NULL::jsonb),
             ('age',       3, 'age all zero',            NULL::jsonb),
             ('age',       4, 'age int shares',          '[20, 5, 5, 10, 20, 20, 10, 10]'::jsonb)
@@ -617,6 +617,20 @@ BEGIN
     IF ((rec.datasets[1])::jsonb -> 'data') IS DISTINCT FROM '[null, null, null]'::jsonb THEN
         RAISE EXCEPTION 'G9 case 4: JSON null series mismatch: %', rec.datasets[1];
     END IF;
+
+    -- Case 5: other days of the month -> one label per month, latest value of the month
+    INSERT INTO geodata.uk_glx_geodata_retail_place_footfall_tracker_mapp
+    VALUES (4, 'region_1', 'city_1', '[
+        {"month": "2025-01-31", "yoy": 0.1},
+        {"month": "2025-03-31", "yoy": 0.3},
+        {"month": "2025-03-15", "yoy": 0.9}
+    ]'::jsonb);
+    q := replace(tpl, '%{id}', '4');
+    EXECUTE q INTO STRICT rec;
+    IF rec.labels IS DISTINCT FROM ARRAY['Jan 2025', 'Feb 2025', 'Mar 2025']
+       OR ((rec.datasets[1])::jsonb -> 'data') IS DISTINCT FROM '[10.0, null, 30.0]'::jsonb THEN
+        RAISE EXCEPTION 'G9 case 5: month alignment mismatch: %', rec;
+    END IF;
 END $$;
 
 -- =========================================================================
@@ -751,6 +765,14 @@ BEGIN
     EXECUTE format('SELECT count(*) FROM (%s) t', q) INTO row_cnt;
     IF row_cnt <> 33 THEN
         RAISE EXCEPTION 'G10 empty catchment: expected 33 rows, got %', row_cnt;
+    END IF;
+
+    -- Unknown national age bands must not show as zero
+    UPDATE geodata.uk_glx_geodata_demog_national_totals_new SET age_25to29_uk = null, age_30to44_uk = null;
+    q := replace(replace(replace(tpl, '${table}', 'catchment_polys'), '${id_field}', 'id'), '%{id}', '1');
+    EXECUTE format('SELECT count(*) FROM (%s) t WHERE measure = %L AND uk IS NULL', q, 'Age 25 - 44 %') INTO row_cnt;
+    IF row_cnt <> 1 THEN
+        RAISE EXCEPTION 'G10 unknown national age band: expected a null UK rate';
     END IF;
 
     -- 4. Zero national denominators (and zero national_numbers index baseline)
