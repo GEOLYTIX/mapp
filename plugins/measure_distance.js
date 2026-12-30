@@ -191,7 +191,12 @@ mapp.plugins.measure_distance = (plugin, mapview) => {
     stroke: new ol.style.Stroke(plugin.style),
   });
 
+  // Incremented to invalidate a pending conversion.
+  let changeId = 0;
+
   function callback() {
+    changeId++;
+
     // Remove the help dialog.
     mapp.ui.elements.helpDialog();
 
@@ -267,11 +272,18 @@ mapp.plugins.measure_distance = (plugin, mapview) => {
    * @param {event} e
    */
   async function onChange(e) {
+    const currentChange = ++changeId;
+
     // Assign length value for drawing geometry.
-    plugin.val = await mapp.utils.convert(
+    const val = await mapp.utils.convert(
       mapview.metrics.length(e.target),
       plugin.tooltip,
     );
+
+    // The geometry has changed or the interaction has finished.
+    if (currentChange !== changeId) return;
+
+    plugin.val = val;
     plugin.popup();
   }
 };
@@ -281,8 +293,15 @@ mapp.utils.routing.linestring = (route, mapview) => {
   route.waypoints = []; // Array for route waypoints.
   delete route.val; // Delete value on new route.
 
+  let requestId = 0;
+
+  // Invalidate a pending conversion.
+  route.abort = () => requestId++;
+
   // Return condition method for draw interaction.
   return async (e) => {
+    const currentRequest = ++requestId;
+
     // Right click
     if (e.originalEvent.buttons === 2) {
       // Remove last vertex.
@@ -328,7 +347,11 @@ mapp.utils.routing.linestring = (route, mapview) => {
 
     const geometry = features[0].getGeometry();
 
-    route.val = await mapp.utils.convert(ol.sphere.getLength(geometry), route);
+    const val = await mapp.utils.convert(ol.sphere.getLength(geometry), route);
+
+    if (currentRequest !== requestId) return;
+
+    route.val = val;
 
     route.popup();
   };

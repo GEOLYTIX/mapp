@@ -114,7 +114,9 @@ async function updateCallback() {
   if (response instanceof Error) {
     console.error('Failed to update userDatetime metadata:', response);
     // Entries following a disabled view have not been rendered.
-    entry.location.view?.dispatchEvent(new Event('render'));
+    if (entry.location.remove) {
+      entry.location.view?.dispatchEvent(new Event('render'));
+    }
     return;
   }
 
@@ -122,6 +124,9 @@ async function updateCallback() {
   entry.location.infoj
     .filter((_entry) => Object.hasOwn(newValues, _entry.field))
     .forEach((_entry) => (_entry.value = newValues[_entry.field]));
+
+  // The location has been removed while waiting.
+  if (!entry.location.remove) return;
 
   // Refresh the location.
   entry.location.view?.dispatchEvent(new Event('updateInfo'));

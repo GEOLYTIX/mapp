@@ -102,8 +102,7 @@ mapp.layer.themes.pie_chart = (theme, feature) => {
         properties.properties || properties,
       )) {
         // Missing values must not be counted as zero.
-        const number =
-          typeof value === 'string' && value.trim() ? Number(value) : value;
+        const number = toNumber(value);
 
         // The average ID would identify a different feature.
         if (key === 'id' || !Number.isFinite(number)) continue;
@@ -148,7 +147,7 @@ mapp.layer.themes.pie_chart = (theme, feature) => {
     const fillColor =
       cat?.fillColor || feature.style?.icon?.fillColor || '#999';
 
-    const rawSweep = parseFloat(feature.properties?.[field]);
+    const rawSweep = toNumber(feature.properties?.[field]);
     const sweep = Number.isFinite(rawSweep) && rawSweep > 0 ? rawSweep : 0;
 
     if (sweep > 0) {
@@ -175,6 +174,15 @@ mapp.layer.themes.pie_chart = (theme, feature) => {
     ...feature.style,
     ...style,
   };
+}
+
+/**
+@function toNumber
+@description
+Numeric strings are converted. Any other value is returned as is.
+*/
+function toNumber(value) {
+  return typeof value === 'string' && value.trim() ? Number(value) : value;
 }
 
 /**

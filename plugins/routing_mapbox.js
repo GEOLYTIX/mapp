@@ -106,7 +106,7 @@ function mapboxRouting(route, mapview) {
         return;
       }
 
-      if (!response.routes?.length) {
+      if (!response?.routes?.[0]?.geometry) {
         console.warn('Unable to process Mapbox route.');
         return;
       }

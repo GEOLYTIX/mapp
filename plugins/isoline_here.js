@@ -660,8 +660,14 @@ async function entry_api(entry = this) {
   if (!entry.params.lnglat) {
     console.warn('No lnglat param for HERE isoline generation.');
     entry.display = false;
+    entry.error = true;
+    entry.disabled = true;
     const chkbox = entry.chkbox?.querySelector('input');
-    if (chkbox) chkbox.checked = false;
+    if (chkbox) {
+      chkbox.checked = false;
+      chkbox.disabled = true;
+    }
+    showRetry(entry);
     entry.location.view?.classList.remove('disabled');
     return;
   }
@@ -674,6 +680,9 @@ async function entry_api(entry = this) {
 
   // Filter params for the HERE API request.
   const params = filterParams(entry.params);
+
+  // The entry.params may be changed while waiting for the response.
+  const ranges = String(params['range[values]']).split(',');
 
   const request = mapp.utils
     .xhr(`${entry.params.url}?${mapp.utils.paramString(params)}`)
@@ -731,14 +740,12 @@ async function entry_api(entry = this) {
                     coordinates: polygons[0],
                   };
 
-            let minutes = entry.params.minutes;
-
             // The isolines may not be in the order of the requested ranges.
-            if (isoline.range?.type === 'time') {
-              minutes = isoline.range.value / 60;
-            } else if (entry.params.rangeValues) {
-              minutes = entry.params.rangeValues?.[i] / 60;
-            }
+            const minutes =
+              isoline.range?.type === 'time' &&
+              Number.isFinite(isoline.range.value)
+                ? isoline.range.value / 60
+                : ranges[i] / 60;
 
             return {
               id: i + 1,
@@ -821,6 +828,19 @@ async function entry_api(entry = this) {
         }
       }
     })
+    .catch((err) => {
+      if (!entry.location.remove || entry.request !== request) return;
+
+      // The response could not be decoded or transformed.
+      console.error(err);
+      mapp.ui.elements.alert({
+        title: mapp.dictionary.travel_time_request,
+        text: mapp.dictionary.failed_to_generate_isoline_alert,
+      });
+      entry.display = false;
+      entry.error = true;
+      entry.disabled = true;
+    })
     .finally(async () => {
       if (!entry.location.remove || entry.request !== request) return;
 
@@ -831,7 +851,13 @@ async function entry_api(entry = this) {
 
       // The dependents rely on the stored isoline.
       if (entry.dependents && !entry.error && !entry.unsaved) {
-        await entry.location.syncFields(entry.dependents);
+        // The response of an earlier sync must not replace the current values.
+        await entry.syncing?.catch(() => {});
+
+        if (!entry.location.remove || entry.request !== request) return;
+
+        entry.syncing = entry.location.syncFields(entry.dependents);
+        await entry.syncing;
 
         if (!entry.location.remove || entry.request !== request) return;
       }
@@ -1019,7 +1045,8 @@ function datetime(params) {
     if (!Number.isNaN(parsed.getTime())) {
       params.datetime = formatLocalDatetime(parsed);
     }
-  } else {
+  } else if (!Object.hasOwn(params, 'dateISO')) {
+    // The params have a dateISO property if the input has been cleared.
     const now = new Date();
     params.dateISO = now.toISOString();
     params.datetime = formatLocalDatetime(now);
@@ -1045,7 +1072,7 @@ function datetime(params) {
     ${date_picker_label}
     <input
       type='datetime-local'
-      value=${params.datetime}
+      value=${params.datetime ?? ''}
       onchange=${(e) => {
         if (e.target.value) {
           const parsed = new Date(e.target.value);

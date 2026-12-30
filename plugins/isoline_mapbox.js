@@ -425,8 +425,14 @@ async function entry_api(entry = this) {
   if (!entry.params.lnglat) {
     console.warn('No lnglat param for Mapbox isoline generation.');
     entry.display = false;
+    entry.error = true;
+    entry.disabled = true;
     const chkbox = entry.chkbox?.querySelector('input');
-    if (chkbox) chkbox.checked = false;
+    if (chkbox) {
+      chkbox.checked = false;
+      chkbox.disabled = true;
+    }
+    showRetry(entry);
     entry.location.view?.classList.remove('disabled');
     return;
   }
@@ -524,6 +530,19 @@ async function entry_api(entry = this) {
         });
       }
     })
+    .catch((err) => {
+      if (!entry.location.remove || entry.request !== request) return;
+
+      // The response could not be decoded or transformed.
+      console.error(err);
+      mapp.ui.elements.alert({
+        title: mapp.dictionary.travel_time_request,
+        text: mapp.dictionary.failed_to_generate_isoline_alert,
+      });
+      entry.display = false;
+      entry.error = true;
+      entry.disabled = true;
+    })
     .finally(async () => {
       if (!entry.location.remove || entry.request !== request) return;
 
@@ -534,7 +553,13 @@ async function entry_api(entry = this) {
 
       // The dependents rely on the stored isoline.
       if (entry.dependents && !entry.error && !entry.unsaved) {
-        await entry.location.syncFields(entry.dependents);
+        // The response of an earlier sync must not replace the current values.
+        await entry.syncing?.catch(() => {});
+
+        if (!entry.location.remove || entry.request !== request) return;
+
+        entry.syncing = entry.location.syncFields(entry.dependents);
+        await entry.syncing;
 
         if (!entry.location.remove || entry.request !== request) return;
       }
