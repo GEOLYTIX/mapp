@@ -282,7 +282,7 @@ from
                     1
                     ),
                     round(
-                    (COALESCE(age_25to29_uk, 0) + COALESCE(age_30to44_uk, 0)) / NULLIF(population_current :: numeric, 0) * 100,
+                    COALESCE(age_25to29_uk + age_30to44_uk, age_25to29_uk, age_30to44_uk) / NULLIF(population_current :: numeric, 0) * 100,
                     1
                     ),
                     round(

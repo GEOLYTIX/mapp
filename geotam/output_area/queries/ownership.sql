@@ -4,7 +4,8 @@ WITH totals AS (
         dwelling_socialrented::numeric AS dwelling_socialrented,
         dwelling_privaterented::numeric AS dwelling_privaterented,
         dwelling_rentfree::numeric AS dwelling_rentfree,
-        NULLIF((COALESCE(dwelling_ownhome, 0) + COALESCE(dwelling_socialrented, 0) + COALESCE(dwelling_privaterented, 0) + COALESCE(dwelling_rentfree, 0))::numeric, 0) AS total
+        -- The total is null if any category is unknown. Shares of the known categories would be overstated.
+        NULLIF((dwelling_ownhome + dwelling_socialrented + dwelling_privaterented + dwelling_rentfree)::numeric, 0) AS total
     FROM ${table}
     WHERE id = %{id}
 ),

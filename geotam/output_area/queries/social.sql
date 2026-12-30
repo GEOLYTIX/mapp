@@ -4,7 +4,8 @@ WITH totals AS (
         c1hrp::numeric AS c1hrp,
         c2hrp::numeric AS c2hrp,
         dehrp::numeric AS dehrp,
-        NULLIF((COALESCE(abhrp, 0) + COALESCE(c1hrp, 0) + COALESCE(c2hrp, 0) + COALESCE(dehrp, 0))::numeric, 0) AS total
+        -- The total is null if any category is unknown. Shares of the known categories would be overstated.
+        NULLIF((abhrp + c1hrp + c2hrp + dehrp)::numeric, 0) AS total
     FROM ${table}
     WHERE id = %{id}
 ),
