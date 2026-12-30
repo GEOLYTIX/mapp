@@ -221,9 +221,8 @@ function getSaveState(dataview) {
       // Map<cell, { cell, value }> with the last value being saved for each cell.
       submitted: new Map(),
 
-      // The activate method of a tab, while replaced after a save.
-      activate: undefined,
-      activateTimer: undefined,
+      // Edits must not be replaced by the data which is requested after a save, or after the table has been created.
+      protect: false,
     });
   }
   return saveState.get(dataview);
@@ -241,6 +240,9 @@ async function create(dataview) {
     console.warn(`Dataview object must have table object defined.`);
     return;
   }
+
+  // The location view, a queryCheck, or a tab may create the table again at any time.
+  if (keepTable(dataview)) return;
 
   // Apply tabulator column methods
   mapp.ui.utils.tabulator.columns(dataview);
@@ -357,6 +359,12 @@ async function create(dataview) {
   // Assign tabulator events from object.
   mapp.ui.utils.tabulator.events(dataview);
 
+  const saves = getSaveState(dataview);
+
+  // The data may be requested after the table has been created with the existing data.
+  const protect =
+    !state.hasPending && Boolean(dataview.query) && hasDefaultSave(dataview);
+
   // Flush buffered data or initial dataview.data.
   if (state.hasPending) {
     dataview.setData(state.pendingData);
@@ -365,6 +373,27 @@ async function create(dataview) {
   } else if (dataview.data) {
     dataview.setData(dataview.data);
   }
+
+  saves.protect = protect;
+}
+
+// A custom on_save method is responsible for the edits of its table.
+function hasDefaultSave(dataview) {
+  const save_edits = dataview.toolbar?.save_edits;
+
+  return Boolean(save_edits) && typeof save_edits.on_save !== 'function';
+}
+
+// A table with edits which have not been saved, or whose saved data is being requested, must not be created again.
+function keepTable(dataview) {
+  const table = dataview.Tabulator;
+  const state = table && tableState.get(table);
+
+  if (!state?.built || state.destroyed) return false;
+  if (table.element !== dataview.target) return false;
+  if (!hasDefaultSave(dataview)) return false;
+
+  return getSaveState(dataview).refreshing || isTableEditing(dataview);
 }
 
 /**
@@ -416,8 +445,11 @@ function setData(data) {
 
   const saves = getSaveState(this);
 
-  // The refresh after a save must not discard edits made while waiting, or show data older than the last save.
-  if (saves.refreshing && (saves.next || isTableEditing(this))) {
+  // The data must not discard edits made while waiting, or be older than the last save.
+  if (
+    (saves.refreshing && saves.next) ||
+    ((saves.refreshing || saves.protect) && isTableEditing(this))
+  ) {
     saves.stale = true;
     return;
   }
@@ -458,6 +490,7 @@ function setData(data) {
   this.Tabulator.setData(data);
 
   saves.stale = false;
+  saves.protect = false;
 
   // The edited cells have been replaced.
   const saveBtn = this.toolbar?.save_edits && getSaveButton(this);
@@ -1861,6 +1894,9 @@ async function saveOnClick(e, _this) {
   // Deactivate save button if nothing was edited
   if (!cells.length) return;
 
+  // Data requested before the edits have been saved must not replace them.
+  saves.protect = Boolean(_this.query);
+
   const { requests, failedCount } = saveRequests(_this, cells);
 
   for (const { cells } of requests) {
@@ -2173,15 +2209,13 @@ async function sendRequests(
 
     if (update) _this.update = guardedUpdate;
 
-    // The location view would recreate the table and discard later edits, either immediately or once its queryCheck has returned.
+    // The table does not need to be created or checked again by the location view.
     const flags = {};
     for (const key of ['dynamic', 'queryCheck']) {
       if (!_this[key]) continue;
       flags[key] = _this[key];
       _this[key] = false;
     }
-
-    keepTab(_this);
 
     try {
       view.dispatchEvent(new Event('updateInfo'));
@@ -2245,24 +2279,6 @@ async function sendRequests(
   refresh(_this);
 }
 
-// A tab shown by the location view after a save is activated with a delay. The table must not be recreated or requested again.
-function keepTab(_this) {
-  if (!_this.tab?.parentElement || typeof _this.activate !== 'function') return;
-
-  const saves = getSaveState(_this);
-
-  saves.activate ??= _this.activate;
-  clearTimeout(saves.activateTimer);
-
-  _this.activate = () => _this.btnRow?.style.setProperty('display', 'flex');
-
-  // The delay of the tabview is up to 500ms.
-  saves.activateTimer = setTimeout(() => {
-    _this.activate = saves.activate;
-    saves.activate = undefined;
-  }, 600);
-}
-
 /**
 @function clear_table
 
@@ -2277,8 +2293,9 @@ The table will be cleared and an existing tab will be removed the tabview.
 function clear_table(dataview) {
   return mapp.utils.html`<button class='flat primary-colour'
     onclick=${() => {
-      // Clear data
+      // Clear data and edits
       dataview.data = [];
+      dataview.Tabulator?.clearCellEdited?.();
 
       // If a function is defined in the toolbar, execute it.
       if (typeof dataview.toolbar.clear_table === 'function') {
