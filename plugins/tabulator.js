@@ -206,8 +206,11 @@ const saveState = new WeakMap();
 function getSaveState(dataview) {
   if (!saveState.has(dataview)) {
     saveState.set(dataview, {
-      // Number of updates requested after a save which have not settled.
-      refreshing: 0,
+      // An update requested after a save has not settled.
+      refreshing: false,
+
+      // The update to be requested once the pending update has settled.
+      next: undefined,
 
       // The table data is older than the saved data.
       stale: false,
@@ -409,8 +412,8 @@ function setData(data) {
 
   const saves = getSaveState(this);
 
-  // The refresh after a save must not discard edits made while waiting.
-  if (saves.refreshing && isTableEditing(this)) {
+  // The refresh after a save must not discard edits made while waiting, or show data older than the last save.
+  if (saves.refreshing && (saves.next || isTableEditing(this))) {
     saves.stale = true;
     return;
   }
@@ -933,18 +936,49 @@ function getUnsavedCells(_this) {
   );
 }
 
-// Edits are not discarded by the data from this update.
+// Edits are not discarded by the data from this update. Updates are requested one at a time to prevent an older response from replacing a newer one.
 async function refresh(_this, update = _this.update) {
   if (typeof update !== 'function') return;
 
   const saves = getSaveState(_this);
-  saves.refreshing++;
+
+  saves.next = update;
+
+  if (saves.refreshing) return;
+
+  saves.refreshing = true;
 
   try {
-    await update.call(_this);
+    while (saves.next) {
+      const next = saves.next;
+      saves.next = undefined;
+      await next.call(_this);
+    }
   } finally {
-    saves.refreshing--;
+    saves.refreshing = false;
+    saves.next = undefined;
   }
+}
+
+// The formatters which show a number in the format of a locale.
+const localeFormatters = new WeakSet();
+
+function hasDecimalComma(col) {
+  if (!localeFormatters.has(col?.formatter)) return false;
+
+  return (1.5)
+    .toLocaleString(col.formatterParams?.locale || navigator.language)
+    .includes(',');
+}
+
+// Returns undefined if the text is not a number, or may have a thousands separator.
+function parseDecimalComma(text) {
+  text = text.trim();
+
+  if (!/^[+-]?(\d+([.,]\d*)?|[.,]\d+)(e[+-]?\d+)?$/i.test(text)) return;
+  if (/^[+-]?[1-9]\d{0,2}\.\d{3}$/.test(text)) return;
+
+  return Number(text.replace(',', '.'));
 }
 
 /**
@@ -966,6 +1000,23 @@ function inputEditor(_this, type) {
       entry?.hozAlign || 'start'
     }`;
 
+    // A native number input drops the decimal comma without notice.
+    const decimalComma = type === 'number' && hasDecimalComma(entry);
+
+    let value = cell.getValue() ?? '';
+
+    if (decimalComma) {
+      const number = Number.parseFloat(value);
+      value = Number.isNaN(number) ? '' : String(number).replace('.', ',');
+    }
+
+    // The value of a native number input is empty while the input is not a number.
+    const isInvalid = (el) =>
+      el.validity.badInput ||
+      (decimalComma &&
+        el.value.trim() !== '' &&
+        parseDecimalComma(el.value) === undefined);
+
     let finished = false;
 
     function close() {
@@ -975,14 +1026,16 @@ function inputEditor(_this, type) {
     }
 
     function commit(el) {
-      // The value of a number input is empty while the input is not a number.
-      if (finished || el.validity.badInput) return;
+      if (finished || isInvalid(el)) return;
 
       if (el.value === initial) return close();
 
       let value = el.value;
 
-      if (type === 'number') value = value === '' ? null : Number(value);
+      if (type === 'number') {
+        if (value.trim() === '') value = null;
+        else value = decimalComma ? parseDecimalComma(value) : Number(value);
+      }
 
       // The editor is removed by the success method which may trigger a blur event.
       finished = true;
@@ -1002,10 +1055,11 @@ function inputEditor(_this, type) {
     <input
       data-id=${`tabulator-edit-${type}`}
       style=${useCellStyle}
-      type=${type}
+      type=${decimalComma ? 'text' : type}
+      inputmode=${decimalComma ? 'decimal' : null}
       step=${type === 'number' ? 'any' : null}
       placeholder=${mapp.dictionary.tabulator_type_to_edit}
-      value=${cell.getValue() ?? ''}
+      value=${value}
       onClick=${() =>
         !saveBtn &&
         console.warn(
@@ -1013,7 +1067,7 @@ function inputEditor(_this, type) {
         )}
       onChange=${(e) => commit(e.target)}
       onBlur=${(e) =>
-        !finished && e.target.validity.badInput ? close() : commit(e.target)}
+        !finished && isInvalid(e.target) ? close() : commit(e.target)}
       onKeyDown=${(e) => {
         if (e.key === 'Enter') {
           e.preventDefault();
@@ -1121,7 +1175,7 @@ The toLocaleString method will return a formatter method for the Tabulator objec
 @returns {function} A formatter method that will format the cell value to a locale string.
 */
 function toLocaleString(_this) {
-  return (cell, formatterParams, onRendered) => {
+  const formatter = (cell, formatterParams, onRendered) => {
     const val = parseFloat(cell.getValue());
 
     if (isNaN(val)) return;
@@ -1131,6 +1185,10 @@ function toLocaleString(_this) {
       formatterParams?.options
     );
   };
+
+  localeFormatters.add(formatter);
+
+  return formatter;
 }
 
 /**  
@@ -1779,7 +1837,13 @@ The method will save the edited fields to the database.
 async function saveOnClick(e, _this) {
   const saves = getSaveState(_this);
   const table = _this.Tabulator;
+  const location = _this.location;
   const saveBtn = e?.target || getSaveButton(_this);
+
+  // The remove method is deleted once a location has been removed.
+  const removable = typeof location?.remove === 'function';
+  const isCurrent = () =>
+    _this.location === location && (!removable || Boolean(location.remove));
 
   // Disable the save button while saving
   if (saveBtn) saveBtn.disabled = true;
@@ -1798,7 +1862,7 @@ async function saveOnClick(e, _this) {
 
   // A later save must not overtake an earlier save of the same cell.
   const saving = saves.saving.then(() =>
-    sendRequests(_this, { failedCount, requests, saveBtn, table })
+    sendRequests(_this, { failedCount, isCurrent, requests, saveBtn, table })
   );
 
   saves.saving = saving.catch(() => {});
@@ -1866,7 +1930,11 @@ function saveRequests(_this, cells) {
       addValue(baseLocationId, null, { cell, field, value: cell.getValue() });
     }
 
-    for (const row of _this.Tabulator.getRows()) {
+    // A custom query receives the values of all mapped rows.
+    const rows =
+      template === 'location_update' ? [] : _this.Tabulator.getRows();
+
+    for (const row of rows) {
       const rowData = row.getData();
       const field = mappedField(saveParams.save_map, rowData);
 
@@ -1988,20 +2056,20 @@ function defaultBodies(_this, values) {
 
   const bodies = [];
 
-  // Only requests with an edited value are required.
-  if (plain.some(({ cell }) => cell)) {
+  if (plain.length) {
     bodies.push({
       body: Object.fromEntries(plain.map(({ field, value }) => [field, value])),
       values: plain,
     });
   }
 
-  for (const item of values.filter((value) => isJson(value) && value.cell)) {
+  for (const item of values.filter(isJson)) {
     // The body key must be the field of the editable jsonb entry.
     const entry = _this.layer?.infoj?.find(
       (entry) =>
         entry.edit &&
-        entry.field &&
+        !entry.query &&
+        typeof entry.field === 'string' &&
         entry.jsonb_field === json.field &&
         entry.jsonb_key === item.field
     );
@@ -2019,7 +2087,10 @@ function defaultBodies(_this, values) {
   return bodies;
 }
 
-async function sendRequests(_this, { failedCount, requests, saveBtn, table }) {
+async function sendRequests(
+  _this,
+  { failedCount, isCurrent, requests, saveBtn, table }
+) {
   const saves = getSaveState(_this);
 
   const results = await Promise.all(
@@ -2079,14 +2150,14 @@ async function sendRequests(_this, { failedCount, requests, saveBtn, table }) {
 
   typeof _this.layer?.reload === 'function' && _this.layer.reload();
 
-  const view = _this.location?.view;
-  const update = _this.update;
+  // The location has been closed, or replaced while saving.
+  const current = isCurrent();
+
+  const view = current && _this.location?.view;
+  const { dynamic, update } = _this;
   let refreshed = false;
 
-  if (view && _this.dynamic && isTableEditing(_this)) {
-    // The location view would recreate the table and discard the edits.
-    saves.stale = true;
-  } else if (view) {
+  if (view) {
     // The location view may update the dataview.
     const guardedUpdate = () => {
       refreshed = true;
@@ -2094,10 +2165,15 @@ async function sendRequests(_this, { failedCount, requests, saveBtn, table }) {
     };
 
     if (update) _this.update = guardedUpdate;
+
+    // The location view would recreate the table and discard later edits.
+    if (dynamic) _this.dynamic = false;
+
     try {
       view.dispatchEvent(new Event('updateInfo'));
     } finally {
       if (_this.update === guardedUpdate) _this.update = update;
+      if (dynamic) _this.dynamic = dynamic;
     }
   }
 
@@ -2116,7 +2192,7 @@ async function sendRequests(_this, { failedCount, requests, saveBtn, table }) {
       );
 
       // Return without a layer to reload.
-      if (!infoj_layer) return;
+      if (!infoj_layer || !current) return;
 
       // Add the mapview to the infoj layer
       infoj_layer.mapview = _this.layer.mapview;
@@ -2150,7 +2226,7 @@ async function sendRequests(_this, { failedCount, requests, saveBtn, table }) {
   }
 
   // The update would replace a cell which has been edited while saving.
-  if (refreshed || hasTableEdits(_this)) return;
+  if (!current || refreshed || hasTableEdits(_this)) return;
 
   refresh(_this);
 }
