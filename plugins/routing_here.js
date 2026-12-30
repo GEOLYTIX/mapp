@@ -126,7 +126,7 @@ mapp.utils.routing.here = (route, mapview) => {
         return;
       }
 
-      if (!response.routes?.length) {
+      if (!response?.routes?.[0]?.sections?.[0]?.summary) {
         console.warn('Unable to process Here route.');
         return;
       }

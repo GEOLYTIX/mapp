@@ -114,7 +114,9 @@ async function updateCallback() {
   if (response instanceof Error) {
     console.error('Failed to update userDatetime metadata:', response);
     // Entries following a disabled view have not been rendered.
-    entry.location.view?.dispatchEvent(new Event('render'));
+    if (entry.location.remove) {
+      entry.location.view?.dispatchEvent(new Event('render'));
+    }
     return;
   }
 
@@ -125,6 +127,9 @@ async function updateCallback() {
 
   // The layer must be reloaded when the location is closed.
   entry.location.layerStale = true;
+
+  // The location has been removed while waiting.
+  if (!entry.location.remove) return;
 
   // Refresh the location.
   entry.location.view?.dispatchEvent(new Event('updateInfo'));
