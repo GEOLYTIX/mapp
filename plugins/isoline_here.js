@@ -728,9 +728,6 @@ async function entry_api(entry = this) {
           };
         }
 
-        // The layer must be reloaded when the location is closed.
-        if (entry.field) entry.location.layerStale = true;
-
         const saved =
           entry.field &&
           (await mapp.utils.xhr({
@@ -750,6 +747,9 @@ async function entry_api(entry = this) {
               [entry.field]: entry.value,
             }),
           }));
+
+        // The layer must be reloaded when the location is closed.
+        if (entry.field) entry.location.layerStale = true;
 
         if (saved instanceof Error) {
           mapp.ui.elements.alert({
