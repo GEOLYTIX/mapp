@@ -133,10 +133,7 @@
                             "strokeColor": "#090"
                         }
                     },
-                    "draw": {
-                        "roles": {
-                            "edit": null
-                        },
+                    "edit": {
                         "polygon": {
                             "snap": true
                         },
@@ -144,9 +141,9 @@
                         "locator": true,
                         "rectangle": true,
                         "line": true,
-                        "point": true
+                        "point": true,
+                        "delete": true
                     },
-                    "deleteLocation": true,
                     "infoj": [
                         {
                             "type": "geometry",
@@ -337,15 +334,12 @@
                             }
                         }
                     },
-                    "draw": {
-                        "roles": {
-                            "edit": null
-                        },
+                    "edit": {
                         "polygon": {
                             "snap": true
-                        }
+                        },
+                        "delete": true
                     },
-                    "deleteLocation": true,
                     "infoj": [
                         {
                             "type": "geometry",
