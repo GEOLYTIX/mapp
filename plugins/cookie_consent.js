@@ -131,49 +131,64 @@ async function cookie_consent() {
     return;
   }
 
-  //Get consent from local storage
-  const consent = localStorage.getItem('mapp-third-party-cookies');
-
-  // *** not asking again if cookies were rejected
-  if (consent == null || consent === 'false') {
-    const ask_consent = await toast_element();
-
-    localStorage.setItem('mapp-third-party-cookies', ask_consent);
+  // Get consent from local storage
+  let consent = null;
+  try {
+    consent = localStorage.getItem('mapp-third-party-cookies');
+  } catch (err) {
+    console.warn('Unable to read cookie consent from localStorage:', err);
+    return;
   }
-}
 
-async function toast_element() {
-  return new Promise((resolve, reject) => {
-    const el_toast = mapp.utils.html.node`<div 
-      class="cookies-toast" style="display: none">
-      <div class="cookies-logo">
-        <img src="https://geolytix.github.io/public/geolytix_mapp.svg">
-      </div>
-      <span style="white-space: pre-line">${mapp.dictionary.cookies_consent}</span>
-      <a href="${mapp.dictionary.cookies_docs_url}" target="_blank">${mapp.dictionary.cookies_consent_href_label}</a>
-      <div class="actions">
-      <button class="cookies-accept" value="true"
-        onclick=${hide_toast}>${mapp.dictionary.accept}
-      </button>
-      <button class="cookies-reject" value="false"
-        onclick=${hide_toast}>${mapp.dictionary.reject}
-      </button>
-      `;
+  // Do not ask again if the user has already accepted or rejected cookies.
+  if (consent === 'true' || consent === 'false') return;
 
-    document.body.append(el_toast);
+  if (document.querySelector('.cookies-toast')) return;
 
-    // display flag set later to allow smooth animation
-    el_toast.style.display = 'block';
-
-    function hide_toast(e) {
-      el_toast.classList.add('before-remove');
-
-      // element removed in a timeout so that hide smooth animation can complete
-      setTimeout(function () {
-        el_toast.remove();
-      }, 1200);
-
-      resolve(e.target.value);
+  // Show the consent banner without blocking plugin or map startup.
+  toast_element((choice) => {
+    try {
+      localStorage.setItem('mapp-third-party-cookies', choice);
+    } catch (err) {
+      console.warn('Unable to persist cookie consent in localStorage:', err);
     }
   });
+}
+
+function toast_element(onDecision) {
+  const el_toast = mapp.utils.html.node`<div 
+    class="cookies-toast" style="display: none">
+    <div class="cookies-logo">
+      <img src="https://geolytix.github.io/public/geolytix_mapp.svg">
+    </div>
+    <span style="white-space: pre-line">${mapp.dictionary.cookies_consent}</span>
+    <a href="${mapp.dictionary.cookies_docs_url}" target="_blank">${mapp.dictionary.cookies_consent_href_label}</a>
+    <div class="actions">
+    <button class="cookies-accept" value="true"
+      onclick=${hide_toast}>${mapp.dictionary.accept}
+    </button>
+    <button class="cookies-reject" value="false"
+      onclick=${hide_toast}>${mapp.dictionary.reject}
+    </button>
+    `;
+
+  document.body.append(el_toast);
+
+  // display flag set later to allow smooth animation
+  el_toast.style.display = 'block';
+
+  function hide_toast(e) {
+    // The decision has already been made.
+    if (el_toast.classList.contains('before-remove')) return;
+
+    const choice = e.currentTarget?.value ?? e.target?.value;
+    onDecision?.(choice);
+
+    el_toast.classList.add('before-remove');
+
+    // element removed in a timeout so that hide smooth animation can complete
+    setTimeout(function () {
+      el_toast.remove();
+    }, 1200);
+  }
 }

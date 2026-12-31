@@ -110,6 +110,11 @@ mapp.plugins.measure_distance = (plugin, mapview) => {
       onclick=${onclick}>
       <span class="material-symbols-outlined notranslate">straighten`);
 
+  let highlightTimeout;
+
+  // The content of the popup created by this plugin.
+  let popupContent;
+
   /**
    * @function onclick
    * @param {event} e
@@ -117,7 +122,9 @@ mapp.plugins.measure_distance = (plugin, mapview) => {
   function onclick(e) {
     // Must be assign from e.target only if undefined.
     // Otherwise the escape [key] cancellation will assign key as target.
-    plugin.btn ??= e.target;
+    plugin.btn ??= e.currentTarget || e.target;
+
+    clearTimeout(highlightTimeout);
 
     // Cancel draw interaction if active.
     if (plugin.btn.classList.contains('active'))
@@ -138,6 +145,7 @@ mapp.plugins.measure_distance = (plugin, mapview) => {
         route.units ??= 'meter';
 
         route.popup ??= plugin.popup;
+        route.clearPopup = clearPopup;
 
         // Return routing method.
         return mapp.utils.routing[route.provider](route, mapview);
@@ -187,23 +195,37 @@ mapp.plugins.measure_distance = (plugin, mapview) => {
     stroke: new ol.style.Stroke(plugin.style),
   });
 
+  // Incremented to invalidate a pending conversion.
+  let changeId = 0;
+
   function callback() {
+    changeId++;
+
     // Remove the help dialog.
     mapp.ui.elements.helpDialog();
 
-    // Remove routeLayer from map.
+    // Remove routeLayer from map and abort pending routing requests.
     plugin.routes?.forEach((route) => {
-      // Abort running xhr.
-      route.xhr?.abort();
-      mapview.Map.removeLayer(route.L);
+      route.abort ? route.abort() : route.xhr?.abort();
+      if (route.L) {
+        mapview.Map.removeLayer(route.L);
+        delete route.L;
+      }
     });
 
     // Remove active class from button.
-    plugin.btn.classList.remove('active');
+    plugin.btn?.classList.remove('active');
 
-    // Set highlight interaction after 400ms.
-    setTimeout(() => {
-      mapview.interactions.highlight();
+    // Set highlight interaction after 400ms only if no other interaction has started.
+    const finishedInteraction = mapview.interaction;
+    clearTimeout(highlightTimeout);
+    highlightTimeout = setTimeout(() => {
+      if (
+        !mapview.interaction ||
+        mapview.interaction === finishedInteraction
+      ) {
+        mapview.interactions.highlight();
+      }
     }, 400);
   }
 
@@ -214,18 +236,20 @@ mapp.plugins.measure_distance = (plugin, mapview) => {
   function popup() {
     // Create mapview popup with routes results.
     // get interaction style object in order to show colour for generic route
-    const interactionStyle = mapview.interaction.Layer.getStyle();
+    const interactionStyle = mapview.interaction?.Layer?.getStyle?.();
     // get style definition from style
     const interactionStyleObject =
       typeof interactionStyle === 'function'
         ? interactionStyle()
         : interactionStyle;
-    // array of styles returned so get stroke and colour from the first entry
-    const stroke = interactionStyleObject[0].getStroke().getColor();
+    // Handle both single Style and Style[] definitions.
+    const primaryStyle = Array.isArray(interactionStyleObject)
+      ? interactionStyleObject[0]
+      : interactionStyleObject;
+    const stroke = primaryStyle?.getStroke?.()?.getColor?.() || '#333';
 
     // Create the popup content with tooltip and routes.
-    mapview.popup({
-      content: mapp.utils.html.node`
+    popupContent = mapp.utils.html.node`
           <div class="tooltip-overlay grid">
             ${
               (plugin.tooltip &&
@@ -238,11 +262,16 @@ mapp.plugins.measure_distance = (plugin, mapview) => {
               ?.filter((route) => route.val)
               .map(
                 (route) => mapp.utils.html`
-              <div class="route-line" style=${'background-color: ' + route.style.color}></div>
+              <div class="route-line" style=${'background-color: ' + (route.style?.color || '#333')}></div>
               <span>${route.val}</span>
               `,
-              )}`,
-    });
+              )}`;
+    mapview.popup({ content: popupContent });
+  }
+
+  // Remove the popup unless it has been replaced by another popup.
+  function clearPopup() {
+    popupContent?.isConnected && mapview.popup(null);
   }
 
   /**
@@ -251,11 +280,18 @@ mapp.plugins.measure_distance = (plugin, mapview) => {
    * @param {event} e
    */
   async function onChange(e) {
+    const currentChange = ++changeId;
+
     // Assign length value for drawing geometry.
-    plugin.val = await mapp.utils.convert(
+    const val = await mapp.utils.convert(
       mapview.metrics.length(e.target),
       plugin.tooltip,
     );
+
+    // The geometry has changed or the interaction has finished.
+    if (currentChange !== changeId) return;
+
+    plugin.val = val;
     plugin.popup();
   }
 };
@@ -265,8 +301,15 @@ mapp.utils.routing.linestring = (route, mapview) => {
   route.waypoints = []; // Array for route waypoints.
   delete route.val; // Delete value on new route.
 
+  let requestId = 0;
+
+  // Invalidate a pending conversion.
+  route.abort = () => requestId++;
+
   // Return condition method for draw interaction.
   return async (e) => {
+    const currentRequest = ++requestId;
+
     // Right click
     if (e.originalEvent.buttons === 2) {
       // Remove last vertex.
@@ -312,7 +355,11 @@ mapp.utils.routing.linestring = (route, mapview) => {
 
     const geometry = features[0].getGeometry();
 
-    route.val = await mapp.utils.convert(ol.sphere.getLength(geometry), route);
+    const val = await mapp.utils.convert(ol.sphere.getLength(geometry), route);
+
+    if (currentRequest !== requestId) return;
+
+    route.val = val;
 
     route.popup();
   };

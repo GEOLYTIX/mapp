@@ -20,7 +20,7 @@ Update the `img-src` to include `maps.googleapis.com developers.google.com`.
 @author @dbauszus-glx
 */
 
-import { Loader } from 'https://esm.sh/@googlemaps/js-api-loader';
+import { importLibrary, setOptions } from 'https://esm.sh/@googlemaps/js-api-loader@2.1.3';
 
 mapp?.utils?.versionCheck('4.13')
   ? console.log(`googleMaps v4.13.0`)
@@ -69,29 +69,46 @@ The PlacesService, and AutocompleteService are assigned to the mapp.utils.google
 @property {string} options.key A valid Google API key.
 */
 mapp.plugins.googleMaps = async (googleMaps) => {
-  if (!googleMaps.key) {
+  if (!googleMaps?.key) {
     console.warn(`A Google API key is required to load the GoogleMaps plugin.`);
     return;
   }
 
   mapp.utils.google.key = googleMaps.key;
 
-  const loader = new Loader({
-    apiKey: googleMaps.key,
-    version: 'weekly',
-  });
+  try {
+    setOptions({
+      key: googleMaps.key,
+      v: 'weekly',
+    });
 
-  await loader.importLibrary('places');
+    const places = await importLibrary('places');
 
-  mapp.utils.google.attributionElement = mapp.utils.html.node`<div>`;
+    mapp.utils.google.attributionElement = mapp.utils.html.node`<div>`;
 
-  mapp.utils.google.PlacesService = new window.google.maps.places.PlacesService(
-    mapp.utils.google.attributionElement,
-  );
+    const PlacesService =
+      places?.PlacesService || window.google?.maps?.places?.PlacesService;
+    const AutocompleteService =
+      places?.AutocompleteService ||
+      window.google?.maps?.places?.AutocompleteService;
 
-  mapp.utils.google.AutocompleteService =
-    new window.google.maps.places.AutocompleteService();
+    if (PlacesService) {
+      mapp.utils.google.PlacesService = new PlacesService(
+        mapp.utils.google.attributionElement,
+      );
+    }
+
+    if (AutocompleteService) {
+      mapp.utils.google.AutocompleteService = new AutocompleteService();
+    }
+  } catch (err) {
+    console.error('Failed to initialize Google Maps plugin:', err);
+  }
 };
+
+// The requests must not become part of the locale which may be stored.
+const googleRequests = new WeakMap();
+const googleItems = new WeakMap();
 
 mapp.utils.gazetteer.GOOGLE = googleGazetteer;
 
@@ -122,14 +139,29 @@ The gazetteer method forwards a search term to the Google Places AutocompleteSer
 @param {Object} gazetteer 
 */
 function googleGazetteer(term, gazetteer) {
+  if (!mapp.utils.google.AutocompleteService) return;
+
+  // A response must be ignored if superseded by a later request or changed input.
+  const request = {};
+  googleRequests.set(gazetteer, request);
+
   mapp.utils.google.AutocompleteService.getPlacePredictions({
     ...{ input: term },
     ...gazetteer.options,
-  }).then((response) => {
-    response.predictions.forEach((prediction) => {
-      gazetteer.list.append(gazetteerListItem(gazetteer, prediction));
-    });
-  });
+  })
+    .then((response) => {
+      if (googleRequests.get(gazetteer) !== request) return;
+      if (gazetteer.input && gazetteer.input.value !== term) return;
+
+      // Remove the results from an earlier request for the same term.
+      const items = response.predictions.map((prediction) =>
+        gazetteerListItem(gazetteer, prediction),
+      );
+      googleItems.get(gazetteer)?.forEach((item) => item.remove());
+      googleItems.set(gazetteer, items);
+      gazetteer.list.append(...items);
+    })
+    .catch((err) => console.error('Google Places search failed:', err));
 }
 
 /**
@@ -268,6 +300,9 @@ function streetview(plugin, mapview) {
     // Finish the current interaction.
     mapview.interaction?.finish();
 
+    let active = true;
+    let requestId = 0;
+
     mapview.interaction = {
       finish,
       ...params,
@@ -277,7 +312,12 @@ function streetview(plugin, mapview) {
     mapview.Map.on('click', click);
 
     function click(e) {
-      const lnglat = ol.proj.toLonLat(e.coordinate);
+      const currentRequest = ++requestId;
+      const coords = e.coordinate;
+      const lnglat = ol.proj.toLonLat(
+        coords,
+        mapview.srid ? `EPSG:${mapview.srid}` : 'EPSG:3857',
+      );
 
       mapp.utils
         .xhr({
@@ -285,7 +325,16 @@ function streetview(plugin, mapview) {
           requestHeader: null,
         })
         .then((response) => {
-          if (response.status !== 'OK') {
+          // Ignore late responses after cancel/finish or a newer click.
+          if (
+            !active ||
+            currentRequest !== requestId ||
+            mapview.interaction?.finish !== finish
+          ) {
+            return;
+          }
+
+          if (!response || response instanceof Error || response.status !== 'OK') {
             mapp.ui.elements.alert({
               text: 'No Streetview available at location.',
             });
@@ -304,6 +353,7 @@ function streetview(plugin, mapview) {
           <img src=${src}>`;
 
           mapview.popup({
+            coords,
             content,
             autoPan: true,
           });
@@ -311,13 +361,16 @@ function streetview(plugin, mapview) {
     }
 
     function finish() {
+      active = false;
+      requestId++;
+
       // Remove any current popup.
       mapview.popup(null);
 
       mapview.Map.un('click', click);
 
       // Execute callback if defined as function.
-      if (mapview.interaction.callback instanceof Function) {
+      if (mapview.interaction?.callback instanceof Function) {
         // Must be run delayed to prevent a callback loop.
         const callback = mapview.interaction.callback;
         setTimeout(callback, 400);

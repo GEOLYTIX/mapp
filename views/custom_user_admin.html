@@ -126,7 +126,7 @@
       <label>Filter<input id="filterInput" type="text" placeholder="e.g. geolytix" style="margin-left: 10px;"></label>
       <button id="toggleBlocked">Show blocked accounts</button>
       <a class="default-view" href="{{dir}}">{{dir}}</a>
-      <a class="logout" href="?logout=true">Logout</a>
+      <a class="logout" href="{{dir}}/api/user/logout">Logout</a>
     </div>
   
     <div id="userTable"></div>
@@ -141,34 +141,77 @@
     // Get list of available roles from workspace.
     // rolesList = await xhrPromise(`${document.head.dataset.dir}/api/workspace/roles`)
 
-    const params = {}
+    const baseDir = document.head.dataset.dir || ''
+
+    function buildApiUrl(path, queryParams) {
+      const search = new URLSearchParams()
+      Object.entries(queryParams).forEach(([key, value]) => {
+        if (value !== undefined) search.set(key, String(value))
+      })
+      return `${baseDir}${path}?${search.toString()}`
+    }
 
     // Get URL params.
-    window.location.search.replace(/[?&]+([^=&]+)=([^&]*)/gi, (match, key, value) => {
-      params[key] = decodeURI(value)
-    })
+    const params = Object.fromEntries(new URLSearchParams(window.location.search))
+
+    // The email links from the host do not encode a plus character. An email address has no spaces.
+    params.email = params.email?.replaceAll(' ', '+')
 
     // Get user list from host.
-    const response = await xhrPromise(`${document.head.dataset.dir}/api/user/list`)
+    let response
+    try {
+      response = await xhrPromise(`${baseDir}/api/user/list`)
+    } catch (err) {
+      console.error(err)
+      document.getElementById('userTable').textContent = errorText('Unable to load the accounts.', err)
+      return
+    }
 
     // Data must be an array if only 1 record returned in response.
-    const data = Array.isArray(response) && response || [response]
+    const data = Array.isArray(response) ? [...response] : (response?.email ? [response] : [])
 
     const roles = {
       locale_roles: ['UK', 'GERMANY'],
       layer_roles: ['retail', 'scratch']
     }
 
-    data.forEach(row => {
+    function syncRoleColumns(row) {
+      row.roles = Array.isArray(row.roles) ? [...row.roles] : []
 
-      Object.entries(roles).forEach(entry => {
-
+      Object.entries(roles).forEach(([key, values]) => {
         // Get intersection
-        row[entry[0]] = entry[1].filter(x => row.roles.includes(x));
-
+        row[key] = values.filter(x => row.roles.includes(x))
       })
-      
-    })
+    }
+
+    data.forEach(syncRoleColumns)
+
+    // An action must not fail without notice.
+    function errorText(text, err) {
+      return err?.err === 'login_required'
+        ? `${text} Please reload the page to log in.`
+        : `${text} Please try again.`
+    }
+
+    function updateFailed(email, err) {
+      console.error(err)
+      alert(errorText(`Unable to update ${email}.`, err))
+    }
+
+    const pendingUpdates = new Map()
+
+    function enqueueUpdate(email, field, task) {
+      const key = `${email}::${field}`
+      const prev = pendingUpdates.get(key) || Promise.resolve()
+      const next = prev.catch(() => {}).then(task)
+      pendingUpdates.set(key, next)
+      next.finally(() => {
+        if (pendingUpdates.get(key) === next) {
+          pendingUpdates.delete(key)
+        }
+      })
+      return next
+    }
 
     // Sort data to promote email from url parameter to top.
     if (params.email) {
@@ -181,11 +224,10 @@
         rowFormatter: row => {
           const user = row.getData()
 
-          // Highlight user row.
-          row.getElement().style.backgroundColor = user.email === params.email && '#fff9c4'
-
-          // Style blocked user row.
-          row.getElement().style.backgroundColor = user.blocked && '#ef9a9a'
+          // Highlight user row or style blocked user row.
+          row.getElement().style.backgroundColor = user.blocked
+            ? '#ef9a9a'
+            : (user.email === params.email ? '#fff9c4' : '')
         },
         columnHeaderVertAlign: 'middle',
         rowHeight: 30,
@@ -298,7 +340,7 @@
             resizable: false
           },
           {
-            visible: typeof data[0].expires_on !== 'undefined',
+            visible: data.length > 0 && typeof data[0]?.expires_on !== 'undefined',
             field: 'expires_on',
             title: 'Expires on',
             vertAlign: 'middle',
@@ -314,6 +356,7 @@
                 year: "numeric",
                 month: "short",
                 day: "numeric",
+                timeZone: "UTC",
               })
 
               // Colour text red if account has expired.
@@ -347,27 +390,35 @@
     await new Promise(resolve => userTable.on('tableBuilt', resolve))
 
     let blocked = true
-    userTable.setFilter("blocked", "!=", true);
+    let filterTerm = ''
+
+    // Rows are filtered in place. Replacing the data would detach rows with a pending update.
+    userTable.setFilter(user => {
+      if (blocked && user.blocked) return false
+
+      // Check whether email or role includes filter term.
+      return (user.email || '').includes(filterTerm)
+        || (Array.isArray(user.roles) && user.roles.some(role => String(role).includes(filterTerm)))
+    })
+
     document.getElementById("toggleBlocked").onclick = e => {
 
       blocked = !blocked
 
       if (blocked) {
         e.target.textContent = "Show blocked accounts"
-        userTable.setFilter("blocked", "!=", true)
+        userTable.refreshFilter()
         return;
       }
 
       e.target.textContent = "Hide blocked accounts"
-      userTable.removeFilter("blocked", "!=", true)
+      userTable.refreshFilter()
     }
 
     document.getElementById("filterInput").oninput = e => {
-
-      // Check whether email or role includes filter term.
-      userTable.setData(data.filter(user => user.email.includes(e.target.value)
-        || user.roles.some(role => role.includes(e.target.value))))
-    } 
+      filterTerm = e.target.value || ''
+      userTable.refreshFilter()
+    }
 
 
     function expiryEdit(cell, onRendered, success, cancel) {
@@ -379,7 +430,9 @@
 
       editor.setAttribute("type", "date");
 
-      editor.valueAsNumber = rowData.expires_on * 1000
+      const expires = parseInt(rowData.expires_on)
+
+      if (!isNaN(expires)) editor.valueAsNumber = expires * 1000
 
       //create and style input
       editor.style.padding = "3px";
@@ -390,11 +443,29 @@
         editor.focus();
       });
 
-      //when the value has been set, trigger the cell to update
-      function successFunc() {
-        const val = new Date(editor.value).getTime() / 1000 || null;
-        xhrPromise(`${document.head.dataset.dir}/api/user/update?email=${rowData.email}&field=expires_on&value=${val}`)
-        cell.setValue(val);
+      //when the value has been set, confirm with server before updating cell
+      async function successFunc() {
+        const val = editor.value ? new Date(editor.value).getTime() / 1000 : null;
+        const ok = await enqueueUpdate(rowData.email, 'expires_on', async () => {
+          try {
+            const response = await xhrPromise(buildApiUrl('/api/user/update', {
+              email: rowData.email,
+              field: 'expires_on',
+              value: val
+            }));
+
+            if (response?.err) throw response;
+
+            cell.setValue(val);
+            success(val);
+            return true;
+          } catch (err) {
+            updateFailed(rowData.email, err);
+            return false;
+          }
+        });
+
+        if (!ok) cancel();
       }
 
       editor.addEventListener("change", successFunc);
@@ -410,26 +481,65 @@
 
       const col = cell.getColumn();
 
-      const response = await xhrPromise(`${document.head.dataset.dir}/api/user/update?email=${user.email}&field=${col.getField()}&value=${!cell.getValue()}`);
+      const field = col.getField();
 
-      if (response.err) return console.error(response.err);
+      // The host approves an account which is verified. These updates must not overtake each other.
+      const queue = field === 'verified' ? 'approved' : field;
 
-      cell.setValue(!cell.getValue());
+      return enqueueUpdate(user.email, queue, async () => {
+        const nextValue = !cell.getValue();
 
-      const row = cell.getRow();
+        try {
+          const response = await xhrPromise(buildApiUrl('/api/user/update', {
+            email: user.email,
+            field,
+            // The api field is text. Any value but null would keep the access enabled.
+            value: field === 'api' && !nextValue ? null : nextValue
+          }));
 
-      row.reformat();
+          if (response?.err) throw response;
+
+          const confirmedValue = typeof response?.[field] === 'boolean'
+            ? response[field]
+            : nextValue;
+
+          cell.setValue(confirmedValue);
+
+          const row = cell.getRow();
+
+          // The host also approves the account and resets the failed attempts.
+          if (field === 'verified' && confirmedValue) {
+            row.update({ approved: true, failedattempts: 0 });
+          }
+
+          // The host assigns a new approver which is not part of the response.
+          if (queue === 'approved' && confirmedValue) row.update({ approved_by: null });
+
+          row.reformat();
+
+          if (field === 'blocked') userTable.refreshFilter();
+        } catch (err) {
+          updateFailed(user.email, err);
+        }
+      });
     };
 
     async function getAccessLog(e, cell) {
 
       const user = cell.getData();
 
-      const response = await xhrPromise(`${document.head.dataset.dir}/api/user/log?email=${user.email}`);
+      try {
+        const response = await xhrPromise(buildApiUrl('/api/user/log', {
+          email: user.email
+        }));
 
-      if (response.err) return console.error(response.err);
+        if (response?.err) throw response;
 
-      alert(response.access_log.join('\n'));
+        alert((response.access_log || []).join('\n'));
+      } catch (err) {
+        console.error(err);
+        alert(errorText(`Unable to load the access log for ${user.email}.`, err));
+      }
     };
 
     async function rowDelete(e, cell) {
@@ -440,21 +550,63 @@
 
       if (confirm('Delete account ' + user.email)) {
 
-        const response = await xhrPromise(`${document.head.dataset.dir}/api/user/delete?email=${user.email}`);
+        try {
+          const response = await xhrPromise(buildApiUrl('/api/user/delete', {
+            email: user.email
+          }));
 
-        if (response.err) return console.error(response.err);
+          if (response?.err) throw response;
 
-        row.delete();
+          row.delete();
+        } catch (err) {
+          console.error(err);
+          alert(errorText(`Unable to delete ${user.email}.`, err));
+        }
       }
     };
 
-    function rolesEdited(e) {
+    async function rolesEdited(cell) {
 
-      const data = e.getData()
+      const field = cell.getField()
 
-      console.log([...data.locale_roles, ...data.layer_roles])
+      const row = cell.getRow()
 
-      xhrPromise(`${document.head.dataset.dir}/api/user/update?email=${e._cell.row.data.email}&field=roles&value=${[...data.locale_roles, ...data.layer_roles]}`)
+      const rowData = cell.getData()
+
+      const selectedRoles = [cell.getValue() || []].flat()
+
+      await enqueueUpdate(rowData.email, 'roles', async () => {
+
+        // Previous edits have completed. Only the roles in the edited column are replaced.
+        const updatedRoles = [
+          ...rowData.roles.filter(role => !roles[field].includes(role)),
+          ...selectedRoles
+        ]
+
+        try {
+          const response = await xhrPromise(buildApiUrl('/api/user/update', {
+            email: rowData.email,
+            field: 'roles',
+            value: updatedRoles.join(',')
+          }))
+
+          if (response?.err) throw response
+
+          rowData.roles = Array.isArray(response?.roles) ? response.roles : updatedRoles
+
+        } catch (err) {
+          console.error(err)
+          alert(`Unable to update roles for ${rowData.email}`)
+        }
+
+        // Show the roles stored on the host.
+        row.update({
+          roles: rowData.roles,
+          [field]: roles[field].filter(role => rowData.roles.includes(role))
+        })
+
+        userTable.refreshFilter()
+      })
     }
   }
 
@@ -465,12 +617,25 @@
 
       xhr.open('GET', req)
       xhr.setRequestHeader('Content-Type', 'application/json')
-      xhr.responseType = 'json'
 
       xhr.onload = e => {
         if (e.target.status >= 300) return reject({ err: e.target.status })
-        resolve(e.target.response || {})
+
+        const text = e.target.response
+
+        // The host responds with a login page if the account is no longer authorized.
+        if (/^\s*</.test(text)) return reject({ err: 'login_required' })
+
+        try {
+          resolve(JSON.parse(text) || {})
+        } catch {
+          // Updates are acknowledged with a text message.
+          resolve({})
+        }
       }
+
+      xhr.onerror = () => reject({ err: 'network_error' })
+      xhr.onabort = () => reject({ err: 'aborted' })
 
       xhr.send()
     })

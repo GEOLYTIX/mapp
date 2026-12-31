@@ -22,7 +22,7 @@
                     "format": "tiles",
                     "URI": "https://{a-c}.tile.openstreetmap.org/{z}/{x}/{y}.png",
                     "attribution": {
-                        "© OpenStreetMap": "http://www.openstreetmap.org/copyright"
+                        "© OpenStreetMap": "https://www.openstreetmap.org/copyright"
                     }
                 },
                 "chomoku": {
@@ -47,6 +47,7 @@
                         "themes": {
                             "Population": {
                                 "type": "graduated",
+                                "graduated_breaks": "greater_than",
                                 "field": "totalpop",
                                 "cat_arr": [
                                     {
@@ -88,6 +89,7 @@
                             },
                             "Age 0 to 14": {
                                 "type": "graduated",
+                                "graduated_breaks": "greater_than",
                                 "field": "age_0_14",
                                 "cat_arr": [{
                                         "value": 0,
@@ -128,6 +130,7 @@
                             },
                             "Age 15 to 24": {
                                 "type": "graduated",
+                                "graduated_breaks": "greater_than",
                                 "field": "age_15_24",
                                 "cat_arr": [{
                                         "value": 0,
@@ -168,6 +171,7 @@
                             },
                             "Age 25 to 34": {
                                 "type": "graduated",
+                                "graduated_breaks": "greater_than",
                                 "field": "age_25_34",
                                 "cat_arr": [{
                                         "value": 0,
@@ -208,6 +212,7 @@
                             },
                             "Age 35 to 54": {
                                 "type": "graduated",
+                                "graduated_breaks": "greater_than",
                                 "field": "age_35_54",
                                 "cat_arr": [{
                                         "value": 0,
@@ -248,7 +253,8 @@
                             },
                             "Age 55 to 74": {
                                 "type": "graduated",
-                                "field": "age_15_24",
+                                "graduated_breaks": "greater_than",
+                                "field": "age_55_74",
                                 "cat_arr": [{
                                         "value": 0,
                                         "label": "0 to 50",
@@ -288,6 +294,7 @@
                             },
                             "Age 75+": {
                                 "type": "graduated",
+                                "graduated_breaks": "greater_than",
                                 "field": "age_75_plus",
                                 "cat_arr": [{
                                         "value": 0,
@@ -328,6 +335,7 @@
                             },
                             "Age Unknown": {
                                 "type": "graduated",
+                                "graduated_breaks": "greater_than",
                                 "field": "age_unknown",
                                 "cat_arr": [{
                                         "value": 0,
@@ -423,6 +431,7 @@
                             },
                             "Affluence": {
                                 "type": "graduated",
+                                "graduated_breaks": "greater_than",
                                 "field": "affluence",
                                 "cat_arr": [{
                                         "value": "0",

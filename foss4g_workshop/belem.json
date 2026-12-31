@@ -33,7 +33,7 @@
                     "point": true,
                     "locator": true
                 },
-                "deleteLocation": true,
+                "deleteLocation": false,
                 "cluster": {
                     "distance": 30
                 },

@@ -39,35 +39,49 @@ console.log('mapboxgl v3.1.2 for mapp v4.8.0');
  * @returns {Object} canvas
  */
 mapp.layer.formats.mapboxgl = async (layer) => {
+  const targetElement = layer.mapview.Map.getTargetElement();
+
   layer.container = mapp.utils.html.node`<div 
     class="mapboxgl" 
     style="visibility: hidden; position: absolute; width: 100%; height: 100%;">`;
 
-  layer.mapview.Map.getTargetElement().prepend(layer.container);
+  targetElement.prepend(layer.container);
 
   mapboxgl.accessToken = layer.accessToken;
 
-  layer.Map = new mapboxgl.Map({
-    container: layer.container,
-    style: layer.style.URL,
-    attributionControl: false,
-    boxZoom: false,
-    doubleClickZoom: false,
-    dragPan: false,
-    dragRotate: false,
-    interactive: false,
-    keyboard: false,
-    pitchWithRotate: false,
-    scrollZoom: false,
-    touchZoomRotate: false,
-  });
+  const onResize = () => layer.Map?.resize?.();
 
-  if (!layer.Map) return;
+  const cleanup = () => {
+    targetElement?.removeEventListener('resize', onResize);
+    layer.Map?.remove?.();
+    layer.container?.remove();
+  };
+
+  try {
+    layer.Map = new mapboxgl.Map({
+      container: layer.container,
+      style: layer.style.URL,
+      attributionControl: false,
+      boxZoom: false,
+      doubleClickZoom: false,
+      dragPan: false,
+      dragRotate: false,
+      interactive: false,
+      keyboard: false,
+      pitchWithRotate: false,
+      scrollZoom: false,
+      touchZoomRotate: false,
+    });
+  } catch (err) {
+    layer.container?.remove();
+    throw err;
+  }
 
   // The Maplibre Map control must resize with mapview Map targetElement.
-  layer.mapview.Map.getTargetElement().addEventListener('resize', () =>
-    layer.Map.resize(),
-  );
+  targetElement.addEventListener('resize', onResize);
+
+  layer.removeCallbacks ??= [];
+  layer.removeCallbacks.push(cleanup);
 
   layer.L = new ol.layer.Layer({
     zIndex: layer.zIndex || 0,

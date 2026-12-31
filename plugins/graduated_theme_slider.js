@@ -138,13 +138,17 @@ mapp.utils.merge(mapp.dictionaries, {
 });
 
 mapp.ui.layers.legends.graduated = (layer) => {
+  // Stop any previous slider playback timers when re-rendering or switching themes.
+  layer.style._themeSliderCleanup?.();
+  delete layer.style._themeSliderCleanup;
+
   // Create the graduated theme layer.style.legend
   graduatedStyleFunction(layer);
 
   // Return the graduated theme legend without a slider control.
   if (!layer.style.theme.theme_slider) return layer.style.legend;
 
-  if (!layer.style.theme.fields) {
+  if (!layer.style.theme.fields?.length) {
     console.warn(
       `The graduated theme with theme_slider:true requires a theme.fields[] array.`,
     );
@@ -152,43 +156,79 @@ mapp.ui.layers.legends.graduated = (layer) => {
     return layer.style.legend;
   }
 
+  const theme = layer.style.theme;
+
   let loopInterval;
+  let styleTimeout;
+
+  const stopPlayback = () => {
+    if (loopInterval) {
+      clearInterval(loopInterval);
+      loopInterval = undefined;
+      loop_chkbox.querySelector('input').checked = false;
+    }
+    if (styleTimeout) {
+      clearTimeout(styleTimeout);
+      styleTimeout = undefined;
+    }
+  };
+
+  layer.style._themeSliderCleanup = stopPlayback;
+
+  if (Array.isArray(layer.hideCallbacks) && !layer._themeSliderLifecycleBound) {
+    layer._themeSliderLifecycleBound = true;
+    layer.hideCallbacks.push(() => layer.style._themeSliderCleanup?.());
+    layer.removeCallbacks?.push(() => layer.style._themeSliderCleanup?.());
+  }
+
+  const maxIndex = Math.max(0, layer.style.theme.fields.length - 1);
+  const initialIndex = Math.max(
+    0,
+    layer.style.theme.fields.indexOf(layer.style.theme.field),
+  );
 
   const loop_chkbox = mapp.ui.elements.chkbox({
     label: `${mapp.dictionary.hour_slider_loop}`,
     onchange: (checked) => {
       if (checked) {
         const slider = hour_slider.querySelector('input');
+        clearInterval(loopInterval);
 
         loopInterval = setInterval(() => {
-          slider.value++;
-          if (slider.value == 24) slider.value = 0;
+          // Another theme has been selected.
+          if (layer.style.theme !== theme) return stopPlayback();
+
+          const current = Number.parseInt(slider.value, 10);
+          slider.value = Number.isFinite(current)
+            ? (current + 1) % (maxIndex + 1)
+            : 0;
           slider.dispatchEvent(new Event('input'));
         }, 800);
       } else {
         clearInterval(loopInterval);
+        loopInterval = undefined;
       }
     },
   });
 
-  let styleTimeout;
-
-  let hour_slider = mapp.ui.elements.slider({
+  const hour_slider = mapp.ui.elements.slider({
     label: `${mapp.dictionary.hour_slider}:`,
     min: 0,
-    max: 23,
+    max: maxIndex,
     // Val is Deprecated in v4.10.0 so including value too
-    val: 0,
-    value: 0,
+    val: initialIndex,
+    value: initialIndex,
     callback: (e) => {
       if (styleTimeout) clearTimeout(styleTimeout);
 
       // e.target.value deprecated in v4.10.0, so including e too
-      layer.style.theme.field =
-        layer.style.theme.fields[parseInt(e?.target?.value || e)];
+      const idx = Number.parseInt(e?.target?.value ?? e, 10);
+      if (!Number.isFinite(idx) || idx < 0 || idx > maxIndex) return;
+
+      layer.style.theme.field = layer.style.theme.fields[idx];
 
       styleTimeout = setTimeout(() => {
-        layer.L.changed();
+        layer.L?.changed?.();
       }, 300);
     },
   });
@@ -203,16 +243,27 @@ mapp.ui.layers.legends.graduated = (layer) => {
     step: 0.1,
     callback: (e) => {
       // e.target.value deprecated in v4.10.0, so including e too
-      layer.L.setOpacity(parseFloat(e?.target?.value || e));
+      const opacity = Number.parseFloat(e?.target?.value ?? e);
+      if (!Number.isFinite(opacity)) return;
+
+      layer.L?.setOpacity?.(opacity);
     },
   });
 
-  // Re-render the layer.style.legend with the additional elements.
-  layer.style.legend = mapp.utils.html.node`<div class="content">
-    ${layer.style.legend}
-    ${loop_chkbox}
-    ${hour_slider}
-    ${transparency_slider}`;
+  // Insert slider controls inside the existing mounted legend node instead of detaching it.
+  if (layer.style.legend instanceof HTMLElement) {
+    layer.style.legend
+      .querySelector('.theme-slider-controls')
+      ?.remove();
+
+    layer.style.legend.append(
+      mapp.utils.html.node`<div class="content theme-slider-controls">
+        ${loop_chkbox}
+        ${hour_slider}
+        ${transparency_slider}
+      </div>`,
+    );
+  }
 
   return layer.style.legend;
 };

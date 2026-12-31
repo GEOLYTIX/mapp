@@ -117,23 +117,29 @@
     // An array locales can be queried if the current locale is not known.
     if (!mapp.hooks.current.locale) {
       locales = await mapp.utils.xhr(`${host}/api/workspace/locales`);
+      if (!Array.isArray(locales)) locales = [];
     }
 
+    const localeKey = mapp.hooks.current.locale || locales?.[0]?.key || 'locale';
+
     // Load the current locale or the first locale from the array of available locales.
-    const locale = await mapp.utils.xhr(`${host}/api/workspace/locale?locale=${mapp.hooks.current.locale || locales[0].key}`);
+    const locale = await mapp.utils.xhr(`${host}/api/workspace/locale?locale=${encodeURIComponent(localeKey)}`);
+
+    if (!locale || locale instanceof Error) return;
 
     mapp.hooks.current.plugins && await mapp.utils.loadPlugins(locale.plugins);
 
-    const mapview = mapp.Mapview({
+    locale.mapviewControls ??= ['Zoom'];
+    locale.ScaleLine ??= 'metric';
+
+    const mapview = await mapp.Mapview({
       host: host,
       target: 'Map',
       locale: locale,
       scrollWheelZoom: true,
-      scalebar: 'metric',//'imperial'
-      controls: [new ol.control.Zoom()],
       hooks: true,
       attribution: {
-        target: document.querySelector('#Map > .attribution-links'),
+        target: document.querySelector('#Map > .attribution-links') || document.getElementById('Map'),
         links: {
           [`XYZ v${mapp.version}`]: "https://geolytix.github.io/xyz",
           ["SHA"]: `https://github.com/GEOLYTIX/xyz/commit/${mapp.hash}`,
@@ -142,9 +148,15 @@
       }
     });
 
-    const layers = await mapp.utils.promiseAll(locale.layers.map(
+    // The host may provide the locale layers as an array of keys or as an object.
+    const layerKeys = Array.isArray(locale.layers)
+      ? locale.layers
+      : Object.keys(locale.layers || {});
+
+    const layers = (await mapp.utils.promiseAll(layerKeys.map(
       layer => mapp.utils.xhr(`${host}/api/workspace/layer?`
-        + `locale=${locale.key}&layer=${layer}`)))
+        + `locale=${encodeURIComponent(locale.key)}&layer=${encodeURIComponent(layer)}`))))
+      .filter(layer => layer && !(layer instanceof Error));
 
     await mapview.addLayer(layers);
 
@@ -182,12 +194,33 @@
     mapview.interactions.highlight();
 
     // Select locations from hooks.
-    mapp.hooks.current.locations.forEach((_hook) => {
-      const hook = _hook.split("!");
+    [mapp.hooks.current.locations || []].flat().forEach((_hook) => {
+      if (typeof _hook !== "string" || !_hook.includes("!")) return;
 
-      mapp.location.get({
-        layer: mapview.layers[decodeURIComponent(hook[0])],
-        id: hook[1],
+      const separator = _hook.indexOf("!");
+      const rawLayer = _hook.slice(0, separator);
+      const id = _hook.slice(separator + 1);
+      if (!rawLayer || !id) return;
+
+      let layerKey = rawLayer;
+      if (!mapview.layers?.[layerKey]) {
+        try {
+          layerKey = decodeURIComponent(rawLayer);
+        } catch {
+          // The key is not encoded.
+        }
+      }
+
+      const layer = mapview.layers?.[layerKey];
+      if (!layer) return;
+
+      Promise.resolve(
+        mapp.location.get({
+          layer,
+          id,
+        }),
+      ).catch((err) => {
+        console.warn(`Unable to load location ${_hook}:`, err);
       });
     });
 

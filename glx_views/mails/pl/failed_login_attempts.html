@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html>
+<html lang="pl">
   <head>
     <meta name="viewport" content="width=device-width" />
     <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
-    <title>Too Many Login Attempts</title>
+    <title>Zbyt wiele nieudanych prób logowania</title>
     <style>
       /* -------------------------------------
           GLOBAL RESETS
@@ -352,7 +352,7 @@
     </style>
   </head>
   <body class="">
-    <span class="preheader">You&#39;ve entered your password incorrectly too many times on Geolytix MAPP.</span>
+    <span class="preheader">Wprowadzono nieprawidłowe hasło zbyt wiele razy w Geolytix MAPP.</span>
     <table role="presentation" border="0" cellpadding="0" cellspacing="0" class="body">
       <tr>
         <td>&nbsp;</td>
@@ -378,8 +378,8 @@
       <table role="presentation" border="0" cellpadding="0" cellspacing="0">
         <tr>
           <td>
-            <p>Hello,</p>
-            <p>You've entered your password incorrectly too many times on Geolytix MAPP. To resume access to your account, please verify that you are the account holder by clicking the link below.</p>
+            <p>Witaj,</p>
+            <p>Wprowadzono nieprawidłowe hasło zbyt wiele razy w Geolytix MAPP. Aby przywrócić dostęp do konta, potwierdź, że jesteś jego właścicielem, klikając poniższy link.</p>
             <table role="presentation" border="0" cellpadding="0" cellspacing="0" class="btn btn-primary">
               <tbody>
                 <tr>
@@ -387,7 +387,7 @@
                     <table role="presentation" border="0" cellpadding="0" cellspacing="0">
                       <tbody>
                         <tr>
-                          <td><a href="${link}" target="_blank">Confirm email address</a></td>
+                          <td><a href="${protocol}${host}/api/user/verify/${verificationtoken}" target="_blank">Zweryfikuj konto</a></td>
                         </tr>
                       </tbody>
                     </table>
@@ -395,9 +395,9 @@
                 </tr>
               </tbody>
             </table>
-            <p>If this wasn't you, please let xyz@geolytix.com know.</p>
+            <p>Jeśli to nie Ty, skontaktuj się z xyz@geolytix.com.</p>
             <p>
-              Best wishes,<br />
+              Pozdrowienia,<br />
               Team MAPP
             </p>
           </td>

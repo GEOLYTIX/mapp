@@ -158,6 +158,7 @@
   ],
   "dataviews": {
     "Retail Places": {
+      "label": "Retail Places (top 99)",
       "display": true,
       "query": "uk_retail_places_table",
       "template": {
@@ -227,7 +228,12 @@
           {
             "field": "est_brands",
             "title": "Estimated Brands",
-            "headerFilter": "numeric"
+            "headerFilter": "numeric",
+            "headerFilterParams": {
+              "placeholder": "Filter",
+              "layerFilter": true,
+              "type": "numeric"
+            }
           }
         ]
       }

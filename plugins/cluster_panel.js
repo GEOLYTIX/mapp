@@ -89,7 +89,10 @@ function clusterPanel(layer) {
   }
 
   // Check if layer clustering settings have distance defined and cluster_panel distance is enabled
-  if (layer.cluster.distance) {
+  if (Number.isFinite(Number.parseInt(layer.cluster.distance, 10))) {
+    const min = layer.cluster.minDistance ?? 0;
+    const max = layer.cluster.maxDistance ?? 100;
+
     // Push a slider element for adjusting cluster distance
     elements.push(
       mapp.ui.elements.slider({
@@ -97,14 +100,20 @@ function clusterPanel(layer) {
         label:
           layer.cluster.panel.distance_desc ||
           mapp.dictionary.cluster_panel_distance,
-        min: layer.cluster.minDistance || 0,
-        max: layer.cluster.maxDistance || 100,
+        min,
+        max,
         // Val is Deprecated in v4.10.0 so including value too
-        val: parseInt(layer.cluster.distance),
-        value: parseInt(layer.cluster.distance),
+        val: parseInt(layer.cluster.distance, 10),
+        value: parseInt(layer.cluster.distance, 10),
         callback: (e) => {
           // e.target.value deprecated in v4.10.0, so including e too
-          layer.cluster.distance = parseInt(e?.target?.value || e);
+          const raw = e?.target?.value ?? e;
+          const rawStr = String(raw ?? '').trim();
+          if (!/^-?\d+$/.test(rawStr)) return;
+          const parsed = Number.parseInt(rawStr, 10);
+          if (!Number.isFinite(parsed) || parsed < min || parsed > max) return;
+
+          layer.cluster.distance = parsed;
           clearTimeout(timeout);
           timeout = setTimeout(() => layer.reload(), 400);
         },
@@ -113,7 +122,7 @@ function clusterPanel(layer) {
   }
 
   // Check if layer clustering settings have resolution defined and cluster_panel resolution is enabled
-  if (layer.cluster.resolution) {
+  if (Number.parseFloat(layer.cluster.resolution) > 0) {
     // Push a slider element for adjusting cluster resolution
     elements.push(
       mapp.ui.elements.slider({
@@ -124,14 +133,17 @@ function clusterPanel(layer) {
         min: 1,
         max: 100,
         // Val is Deprecated in v4.10.0 so including value too
-        val: parseInt(1 / layer.cluster.resolution),
-        value: parseInt(1 / layer.cluster.resolution),
+        val: parseInt(1 / layer.cluster.resolution, 10),
+        value: parseInt(1 / layer.cluster.resolution, 10),
         callback: (e) => {
           // e.target.value deprecated in v4.10.0, so including e too
-          layer.params.resolution =
-            (isFinite(1 / (e?.target?.value || e)) &&
-              1 / (e?.target?.value || e)) ||
-            0;
+          const raw = e?.target?.value ?? e;
+          const rawStr = String(raw ?? '').trim();
+          if (!/^\d+(\.\d+)?$/.test(rawStr)) return;
+          const num = Number(rawStr);
+          if (!Number.isFinite(num) || num < 1 || num > 100) return;
+
+          layer.params.resolution = 1 / num;
           clearTimeout(timeout);
           timeout = setTimeout(() => layer.reload(), 400);
         },
@@ -139,8 +151,8 @@ function clusterPanel(layer) {
     );
   }
 
-  // Check if layer clustering settings have hexgrid defined and cluster_panel hexgrid is enabled
-  if (layer.cluster.hexgrid) {
+  // Check if layer clustering settings have hexgrid defined (both true and false)
+  if (typeof layer.cluster.hexgrid === 'boolean') {
     // Push a checkbox element for enabling hex grid
     elements.push(
       mapp.ui.elements.chkbox({

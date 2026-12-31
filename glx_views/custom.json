@@ -6,7 +6,8 @@
     "en": "https://geolytix.github.io/mapp/glx_views/pages/en/reset.html"
   },
   "login_view": {
-    "en": "https://geolytix.github.io/mapp/glx_views/login/login_en.html"
+    "en": "https://geolytix.github.io/mapp/glx_views/login/login_en.html",
+    "pl": "https://geolytix.github.io/mapp/glx_views/login/login_pl.html"
   },
   "verify_password_reset": {
     "en": {
@@ -30,6 +31,11 @@
       "subject": "A new account has been verified on ${host}",
       "text": null,
       "html": "https://geolytix.github.io/mapp/glx_views/mails/en/admin_email.html"
+    },
+    "pl": {
+      "subject": "Nowe konto zostało zweryfikowane na ${host}",
+      "text": null,
+      "html": "https://geolytix.github.io/mapp/glx_views/mails/pl/admin_email.html"
     }
   },
   "account_await_approval": {
@@ -43,6 +49,11 @@
       "subject": "This account has been approved on ${host}.",
       "text": null,
       "html": "https://geolytix.github.io/mapp/glx_views/mails/en/approved_account.html"
+    },
+    "pl": {
+      "subject": "To konto zostało zatwierdzone na ${host}.",
+      "text": null,
+      "html": "https://geolytix.github.io/mapp/glx_views/mails/pl/approved_account.html"
     }
   },
   "deleted_account": {
@@ -50,6 +61,11 @@
       "subject": "This ${host} account has been deleted.",
       "text": null,
       "html": "https://geolytix.github.io/mapp/glx_views/mails/en/account_deleted.html"
+    },
+    "pl": {
+      "subject": "To konto na ${host} zostało usunięte.",
+      "text": null,
+      "html": "https://geolytix.github.io/mapp/glx_views/mails/pl/account_deleted.html"
     }
   },
   "login_incorrect": {
@@ -61,15 +77,21 @@
   },
   "locked_account": {
     "en": {
-  		"subject": "Too many failed login attempts occured on ${host}",
-  		"text": null,
+      "subject": "Too many failed login attempts occured on ${host}",
+      "text": null,
       "html": "https://geolytix.github.io/mapp/glx_views/mails/en/locked_account.html"
-  	}
+    },
+    "pl": {
+      "subject": "Zbyt wiele nieudanych prób logowania na ${host}",
+      "text": null,
+      "html": "https://geolytix.github.io/mapp/glx_views/mails/pl/failed_login_attempts.html"
+    }
   },
   "admin_approved": {
     "en": "https://geolytix.github.io/mapp/glx_views/msgs/en/admin_approved.html"
   },
   "auth_failed": {
-    "en": "Your account or password is incorrect. If you don’t remember your password, reset it now."
+    "en": "Your account or password is incorrect. If you don’t remember your password, reset it now.",
+    "pl": "Nazwa konta lub hasło są nieprawidłowe. Jeśli nie pamiętasz hasła, zresetuj je teraz."
   }
 }

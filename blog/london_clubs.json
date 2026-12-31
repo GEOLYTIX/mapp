@@ -3,6 +3,7 @@
   "table": "mapp.uk_glx_london_football_boroughs_blog",
   "geom": "geom_p_4326",
   "srid": "4326",
+  "qID": "id",
   "zIndex": 99,
   "style": {
     "theme": {

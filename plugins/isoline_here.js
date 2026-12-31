@@ -454,12 +454,15 @@ function isoline_here_location_entry(entry) {
     return;
   }
 
-  // Assign entry params to defaults
-  entry.params = {
-    btn_label: mapp.dictionary.travel_time_request,
-    ...defaultParams,
-    ...entry.params,
-  };
+  // Assign entry params to defaults.
+  // The panel elements are kept on a re-render and must share the params object with the request.
+  if (entry._params !== entry.params) {
+    entry._params = entry.params = {
+      btn_label: mapp.dictionary.travel_time_request,
+      ...defaultParams,
+      ...entry.params,
+    };
+  }
 
   entry.api_elements = [];
 
@@ -479,14 +482,7 @@ function isoline_here_location_entry(entry) {
         )}
         <button
           class='flat wide bold primary-colour'
-        onclick=${() => {
-          if (entry.L) {
-            entry.location.layer.mapview.Map.removeLayer(entry.L);
-            delete entry.L;
-          }
-          delete entry.value;
-          entry.show();
-        }}>${entry.params.btn_label}`,
+        onclick=${() => requestIsoline(entry)}>${entry.params.btn_label}`,
     });
 
     entry.api_elements.push(editDrawer);
@@ -494,27 +490,127 @@ function isoline_here_location_entry(entry) {
 
   entry.api ??= entry_api;
 
-  // // The API method should extend a layer type entry.
-  // if (entry.layer) {
-  //   entry.query ??= entry.format;
+  if (entry.layer) {
+    entry.show ??= showLayerFeatures;
+  }
 
-  //   if (entry.style.theme?.field) {
-  //     entry.queryparams.fields = [entry.style.theme?.field];
-  //   }
+  const node = mapp.ui.locations.entries.geometry(entry);
 
-  //   entry.queryparams.sqlFilter = {
-  //     [entry.filterID]: {
-  //       eq: entry.location.id,
-  //     },
-  //   };
+  // The panel has a button to request the isoline geometry.
+  if (entry.edit && entry.params.panel) return node;
 
-  //   return mapp.ui.locations.entries.vector_layer(entry);
-  // } else {
-  //   // The geometry entries method will be extended without the layer flag.
-  //   return mapp.ui.locations.entries.geometry(entry);
-  // }
+  entry.retry_btn = mapp.utils.html.node`<button
+    class='flat wide bold primary-colour'
+    onclick=${() => requestIsoline(entry)}>${entry.params.btn_label}`;
 
-  return mapp.ui.locations.entries.geometry(entry);
+  showRetry(entry);
+
+  return mapp.utils.html.node`${node}${entry.retry_btn}`;
+}
+
+/**
+@function requestIsoline
+
+@description
+The current isoline is removed before a new isoline is requested.
+
+@param {Object} entry The location infoj entry
+*/
+function requestIsoline(entry) {
+  entry.location.removeLayer(entry);
+  delete entry.value;
+  delete entry.features;
+  delete entry.error;
+  delete entry.unsaved;
+  entry.disabled = false;
+
+  const chkbox = entry.chkbox?.querySelector('input');
+  if (chkbox) chkbox.disabled = false;
+
+  showRetry(entry);
+  entry.show();
+}
+
+/**
+@function showRetry
+
+@description
+The retry button is only shown if the last isoline could not be created or saved.
+
+@param {Object} entry The location infoj entry
+*/
+function showRetry(entry) {
+  if (!entry.retry_btn) return;
+
+  // The value may have been replaced by an edit since.
+  const unsaved = entry.unsaved && entry.unsaved === entry.value;
+
+  entry.retry_btn.style.display = entry.error || unsaved ? '' : 'none';
+}
+
+async function showLayerFeatures() {
+  if (this.disabled) return;
+
+  this.location.removeLayer(this);
+  this.display = true;
+
+  const chkbox = this.chkbox?.querySelector('input');
+  if (chkbox) {
+    chkbox.checked = true;
+    chkbox.disabled = false;
+  }
+
+  if (!this.features?.length && this.api) {
+    this.blocking && this.location.view?.classList.add('disabled');
+    await this.api(this);
+    if (this.blocking) return;
+    if (!this.features?.length) {
+      this.disabled = true;
+      if (chkbox) {
+        chkbox.checked = false;
+        chkbox.disabled = true;
+      }
+      return;
+    }
+
+    // The entry has been hidden or the location removed while waiting.
+    if (!this.display || !this.location.remove) return;
+  }
+
+  if (!this.features?.length) return;
+
+  // Another request may have completed while waiting.
+  this.location.removeLayer(this);
+
+  const mapview = this.location.layer.mapview;
+
+  const format = new ol.format.GeoJSON();
+  const olFeatures = format.readFeatures(
+    {
+      type: 'FeatureCollection',
+      features: this.features,
+    },
+    {
+      dataProjection: `EPSG:${this.srid || this.location.layer.srid || '3857'}`,
+      featureProjection: `EPSG:${mapview.srid || '3857'}`,
+    },
+  );
+
+  let style = this.Style || mapp.utils.style(this.style);
+  if (this.style?.theme && mapp.layer?.featureStyle) {
+    mapp.layer.styleParser?.(this);
+    style = mapp.layer.featureStyle(this);
+  }
+
+  this.L = new ol.layer.Vector({
+    source: new ol.source.Vector({ features: olFeatures }),
+    style,
+    zIndex: this.zIndex,
+  });
+
+  mapview.Map.addLayer(this.L);
+
+  this.location.Layers.push(this);
 }
 
 /**
@@ -548,16 +644,31 @@ async function entry_api(entry = this) {
   entry.pin ??= entry.location.infoj.find((lookup) => lookup.type === 'pin');
 
   if (Array.isArray(entry.pin?.value)) {
-    // Transform pin coordinates to latitude and longitude array.
+    // Transform pin coordinates to latitude and longitude array using pin SRID first.
     entry.params.lnglat = ol.proj.transform(
       entry.pin.value,
-      `EPSG:${entry?.location?.layer?.srid || entry.pin.srid || '3857'}`,
+      `EPSG:${
+        entry.pin.srid ||
+        entry?.location?.layer?.srid ||
+        entry?.location?.layer?.mapview?.srid ||
+        '3857'
+      }`,
       'EPSG:4326',
     );
   }
 
   if (!entry.params.lnglat) {
     console.warn('No lnglat param for HERE isoline generation.');
+    entry.display = false;
+    entry.error = true;
+    entry.disabled = true;
+    const chkbox = entry.chkbox?.querySelector('input');
+    if (chkbox) {
+      chkbox.checked = false;
+      chkbox.disabled = true;
+    }
+    showRetry(entry);
+    entry.location.view?.classList.remove('disabled');
     return;
   }
 
@@ -570,99 +681,222 @@ async function entry_api(entry = this) {
   // Filter params for the HERE API request.
   const params = filterParams(entry.params);
 
-  await mapp.utils
+  // The entry.params may be changed while waiting for the response.
+  const ranges = String(params['range[values]']).split(',');
+
+  const request = mapp.utils
     .xhr(`${entry.params.url}?${mapp.utils.paramString(params)}`)
     .then(async (response) => {
       // The location no longer exists.
       if (!entry.location.remove) return;
+
+      // A newer request replaces this response.
+      if (entry.request !== request) return;
 
       if (response instanceof Error) {
         mapp.ui.elements.alert({
           title: mapp.dictionary.travel_time_request,
           text: mapp.dictionary.failed_to_generate_isoline_alert,
         });
+        entry.display = false;
+        entry.error = true;
         entry.disabled = true;
         return;
       }
 
       // No isoline could be created from the request parameter.
-      if (!response.isolines?.length) {
+      if (!response?.isolines?.length) {
         console.warn(response);
 
         entry.display = false;
+        entry.error = true;
         entry.disabled = true;
 
         // Update the label to say the isoline could not be created.
-        entry.label = `${mapp.dictionary.failed_to_generate_isoline} ${entry.label}`;
+        entry._label ??= entry.label;
+        entry.label = `${mapp.dictionary.failed_to_generate_isoline} ${entry._label}`;
 
         return;
       }
 
+      delete entry.error;
+      entry.label = entry._label ?? entry.label;
+
       // Create features for layer type entry
       if (entry.layer) {
-        entry.features = response.isolines.map((isoline, i) => {
-          const coordinates = decodePolylines([isoline], entry.srid);
+        entry.features = response.isolines
+          .map((isoline, i) => {
+            const polygons = decodePolylines([isoline], entry.srid);
+            if (!polygons.length) return null;
 
-          let minutes = entry.params.minutes;
+            const geometry =
+              polygons.length > 1
+                ? {
+                    type: 'MultiPolygon',
+                    coordinates: polygons,
+                  }
+                : {
+                    type: 'Polygon',
+                    coordinates: polygons[0],
+                  };
 
-          if (entry.params.rangeValues) {
-            minutes = entry.params.rangeValues?.[i] / 60;
-          }
+            // The isolines may not be in the order of the requested ranges.
+            const minutes =
+              isoline.range?.type === 'time' &&
+              Number.isFinite(isoline.range.value)
+                ? isoline.range.value / 60
+                : ranges[i] / 60;
 
-          const jsonfeature = {
-            id: i + 1,
-            type: 'feature',
-            geometry: {
-              type: 'Polygon',
-              coordinates,
-            },
-            properties: {
-              minutes,
-            },
-          };
-          return jsonfeature;
-        });
+            return {
+              id: i + 1,
+              type: 'Feature',
+              geometry,
+              properties: {
+                minutes,
+              },
+            };
+          })
+          .filter(Boolean);
+
+        if (!entry.features.length) {
+          entry.display = false;
+          entry.error = true;
+          entry.disabled = true;
+          return;
+        }
 
         // Create geometry value
       } else {
-        const coordinates = decodePolylines(response.isolines, entry.srid);
+        const polygons = decodePolylines(largestIsoline(response.isolines), entry.srid);
 
-        if (coordinates.length > 1) {
+        if (!polygons.length) {
+          entry.display = false;
+          entry.error = true;
+          entry.disabled = true;
+          return;
+        }
+
+        // An earlier isoline must not be stored after this isoline.
+        await entry.saving;
+
+        if (!entry.location.remove) return;
+
+        if (entry.request !== request) return;
+
+        if (polygons.length > 1) {
           entry.value = {
             type: 'MultiPolygon',
-            coordinates: [coordinates],
+            coordinates: polygons,
           };
         } else {
           entry.value = {
             type: 'Polygon',
-            coordinates,
+            coordinates: polygons[0],
           };
         }
 
-        entry.field &&
-          (await mapp.utils.xhr({
+        delete entry.unsaved;
+
+        const saved =
+          entry.field &&
+          (await (entry.saving = mapp.utils.xhr({
             method: 'POST',
             url:
               `${entry.location.layer.mapview.host}/api/query?` +
               mapp.utils.paramString({
                 template: 'location_update',
                 locale: entry.location.layer.mapview.locale.key,
-                layer: entry.location.layer.key,
+                layer:
+                  entry.location.layer.params?.layer_template ||
+                  entry.location.layer.key,
                 table: entry.location.table,
                 id: entry.location.id,
               }),
             body: JSON.stringify({
               [entry.field]: entry.value,
             }),
-          }));
+          })));
+
+        // The layer must be reloaded when the location is closed.
+        if (entry.field) entry.location.layerStale = true;
+
+        if (!entry.location.remove || entry.request !== request) return;
+
+        if (saved instanceof Error) {
+          // The isoline is displayed but the location has not been updated.
+          entry.unsaved = entry.value;
+          mapp.ui.elements.alert({
+            text: mapp.dictionary.location_update_failed,
+          });
+        }
       }
     })
+    .catch((err) => {
+      if (!entry.location.remove || entry.request !== request) return;
+
+      // The response could not be decoded or transformed.
+      console.error(err);
+      mapp.ui.elements.alert({
+        title: mapp.dictionary.travel_time_request,
+        text: mapp.dictionary.failed_to_generate_isoline_alert,
+      });
+      entry.display = false;
+      entry.error = true;
+      entry.disabled = true;
+    })
     .finally(async () => {
-      if (entry.dependents) {
-        await entry.location.syncFields(entry.dependents);
+      if (!entry.location.remove || entry.request !== request) return;
+
+      const chkbox = entry.chkbox?.querySelector('input');
+      if (entry.error && chkbox) {
+        chkbox.checked = false;
+        chkbox.disabled = true;
       }
-      entry.blocking && entry.location.view.dispatchEvent(new Event('render'));
+
+      showRetry(entry);
+
+      // The dependents rely on the stored isoline.
+      if (entry.dependents && !entry.error && !entry.unsaved) {
+        // The response of an earlier sync must not replace the current values.
+        await entry.syncing?.catch(() => {});
+
+        if (!entry.location.remove || entry.request !== request) return;
+
+        entry.syncing = entry.location.syncFields(entry.dependents);
+        await entry.syncing;
+
+        if (!entry.location.remove || entry.request !== request) return;
+      }
+
+      if (entry.blocking) {
+        entry.location.view?.classList.remove('disabled');
+        entry.location.view?.dispatchEvent(new Event('render'));
+      }
     });
+
+  entry.request = request;
+
+  // Wait for a newer request which replaces this request.
+  for (let latest; latest !== entry.request; ) {
+    latest = entry.request;
+    await latest;
+  }
+}
+
+/**
+@function largestIsoline
+@description
+The isolines of multiple ranges overlap. A single geometry can only be created from the largest range.
+
+@param {Array} isolines
+@returns {Array} An array with the isoline for the largest range.
+*/
+function largestIsoline(isolines) {
+  return [
+    isolines.reduce((largest, isoline) =>
+      isoline.range?.value > largest.range?.value ? isoline : largest,
+    ),
+  ];
 }
 
 mapp.ui.elements.isoline_here = {
@@ -802,22 +1036,31 @@ function datetime(params) {
         : mapp.dictionary.here_datetime_depart
     }`;
 
-  // Calculate UTC date string if not provided.
-  let dateUTC = new Date();
-  dateUTC.setMinutes(dateUTC.getMinutes() - dateUTC.getTimezoneOffset());
-  dateUTC = dateUTC.toISOString();
+  const formatLocalDatetime = (date) => {
+    const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+    return local.toISOString().slice(0, 16);
+  };
 
-  // If datetime is provided, set dateISO to the datetime value. Otherwise, set dateISO to the current date.
-  params.dateISO ??= params.datetime
-    ? new Date(params.datetime).toISOString()
-    : dateUTC;
-
-  // Remove milliseconds and 'Z' from ISO string if it exists
-  params.datetime ??= params.dateISO.replace(/:\d{2}\.\d{3}Z$/, '');
+  if (params.datetime) {
+    const parsed = new Date(params.datetime);
+    if (!Number.isNaN(parsed.getTime())) {
+      params.dateISO ??= parsed.toISOString();
+    }
+  } else if (params.dateISO) {
+    const parsed = new Date(params.dateISO);
+    if (!Number.isNaN(parsed.getTime())) {
+      params.datetime = formatLocalDatetime(parsed);
+    }
+  } else if (!Object.hasOwn(params, 'dateISO')) {
+    // The params have a dateISO property if the input has been cleared.
+    const now = new Date();
+    params.dateISO = now.toISOString();
+    params.datetime = formatLocalDatetime(now);
+  }
 
   let reverseDirection;
 
-  if (params.reverseDirection) {
+  if (typeof params.reverseDirection === 'boolean') {
     reverseDirection = mapp.ui.elements.chkbox({
       label: 'Reverse Direction Isoline',
       data_id: 'isoline-here-reverse_direction',
@@ -835,44 +1078,19 @@ function datetime(params) {
     ${date_picker_label}
     <input
       type='datetime-local'
-      value=${params.datetime}
+      value=${params.datetime ?? ''}
       onchange=${(e) => {
-        // Check for reverse direction either in the params object or in the DOM.
-        const reverseDirectionChk =
-          document?.querySelector(
-            '[data-id=isoline-here-reverse_direction] > input',
-          ) || params.reverseDirection;
-
         if (e.target.value) {
-          // Calculate UTC date string if not provided.
-          let dateUTC = new Date(e.target.value);
-          dateUTC.setMinutes(
-            dateUTC.getMinutes() - dateUTC.getTimezoneOffset(),
-          );
-          dateUTC = dateUTC.toISOString();
+          const parsed = new Date(e.target.value);
+          if (Number.isNaN(parsed.getTime())) return;
 
-          // If datetime is provided, set dateISO to the datetime value. Otherwise, set dateISO to the current date.
-          params.dateISO = dateUTC;
-
-          // Remove milliseconds and 'Z' from ISO string if it exists
-          params.datetime ??= params.dateISO.replace(/:\d{2}\.\d{3}Z$/, '');
-
-          // reverse direction not valid in combination with a dateISO param.
-          if (reverseDirectionChk) {
-            console.warn(
-              'reverse direction not valid in combination with a dateISO param, reverse direction disabled',
-            );
-            params.reverseDirection = false;
-            reverseDirectionChk.checked = false;
-            reverseDirectionChk.disabled = true;
-          }
-
+          params.datetime = e.target.value;
+          params.dateISO = parsed.toISOString();
           return;
         }
 
+        params.datetime = undefined;
         params.dateISO = undefined;
-
-        if (reverseDirectionChk) reverseDirectionChk.disabled = false;
       }}>${reverseDirection}`;
 }
 
@@ -1059,23 +1277,33 @@ An array of decoded and transformed isoline coordinates.
 */
 
 function decodePolylines(isolines, srid) {
-  const coordinates = isolines.map((isoline) => {
-    // Decode outer here isoline.
-    const decoded = mapp.utils.here.decodeIsoline(
-      isoline.polygons[0].outer,
-      true,
-    );
-
-    if (srid === '4326') {
-      return decoded.polyline;
+  const transformRing = (encoded) => {
+    const decoded = mapp.utils.here.decodeIsoline(encoded, true);
+    if (decoded.polyline.length < 3) throw new Error('Invalid isoline ring.');
+    if (String(srid) === '4326') {
+      return decoded.polyline.map((coord) => [...coord]);
     }
-
     return decoded.polyline.map((coord) =>
-      ol.proj.transform(coord, `EPSG:4326`, `EPSG:${srid}`),
+      ol.proj.transform(coord, 'EPSG:4326', `EPSG:${srid}`),
     );
-  });
+  };
 
-  return coordinates;
+  const polygons = [];
+
+  for (const isoline of isolines || []) {
+    for (const polygon of isoline?.polygons || []) {
+      if (!polygon?.outer) continue;
+      const rings = [transformRing(polygon.outer)];
+      if (Array.isArray(polygon.inner)) {
+        for (const inner of polygon.inner) {
+          if (inner) rings.push(transformRing(inner));
+        }
+      }
+      polygons.push(rings);
+    }
+  }
+
+  return polygons;
 }
 
 /**
@@ -1096,6 +1324,8 @@ The layer object for the drawing interaction.
 */
 
 function geometryFunction(coordinates, layer) {
+  const interaction = layer.mapview.interaction;
+
   layer.mapview.interaction.wait = true;
   layer.mapview.Map.getTargetElement().style.cursor = 'wait';
 
@@ -1117,6 +1347,9 @@ function geometryFunction(coordinates, layer) {
   mapp.utils
     .xhr(`${layer.draw.isoline_here.url}?${mapp.utils.paramString(params)}`)
     .then((response) => {
+      // The interaction has been finished or replaced.
+      if (layer.mapview.interaction !== interaction) return;
+
       if (response instanceof Error) {
         mapp.ui.elements.alert({
           title: mapp.dictionary.travel_time_request,
@@ -1129,7 +1362,7 @@ function geometryFunction(coordinates, layer) {
       layer.mapview.Map.getTargetElement().style.cursor = 'crosshair';
 
       // If no response.isolines or response.isolines is empty array
-      if (!response.isolines?.length) {
+      if (!response?.isolines?.length) {
         console.warn(response);
         layer.mapview.interaction.finish();
         mapp.ui.elements.alert({
@@ -1139,15 +1372,32 @@ function geometryFunction(coordinates, layer) {
         return;
       }
 
-      const coordinates = decodePolylines(response.isolines, layer.srid);
+      const polygons = decodePolylines(largestIsoline(response.isolines), layer.srid);
+
+      if (!polygons.length) {
+        layer.mapview.interaction.finish();
+        mapp.ui.elements.alert({
+          title: mapp.dictionary.travel_time_request,
+          text: mapp.dictionary.failed_to_generate_isoline_alert,
+        });
+        return;
+      }
+
+      const geometry =
+        polygons.length > 1
+          ? {
+              type: 'MultiPolygon',
+              coordinates: polygons,
+            }
+          : {
+              type: 'Polygon',
+              coordinates: polygons[0],
+            };
 
       const feature = layer.mapview.interaction.format.readFeature(
         {
           type: 'Feature',
-          geometry: {
-            type: 'Polygon',
-            coordinates,
-          },
+          geometry,
         },
         {
           dataProjection: `EPSG:${layer.srid}`,
@@ -1176,6 +1426,7 @@ function geometryFunction(coordinates, layer) {
       // Set timeout to for the drawend popup to appear after async onchange event popup.
       setTimeout(
         () =>
+          layer.mapview.interaction === interaction &&
           layer.mapview.popup({
             coords:
               layer.mapview.interaction.vertices[
@@ -1186,6 +1437,18 @@ function geometryFunction(coordinates, layer) {
           }),
         100,
       );
+    })
+    .catch((err) => {
+      // The response could not be decoded or transformed.
+      console.error(err);
+
+      if (layer.mapview.interaction !== interaction) return;
+
+      layer.mapview.interaction.finish();
+      mapp.ui.elements.alert({
+        title: mapp.dictionary.travel_time_request,
+        text: mapp.dictionary.failed_to_generate_isoline_alert,
+      });
     });
 }
 

@@ -12,7 +12,7 @@
       "accessToken": "pk.eyJ1IjoiZGJhdXN6dXMiLCJhIjoiY2p5Nmt3bm4wMGhzeTNjbGVxOGZyZG5qZCJ9.9naYTbockHur5X8WO3nsjQ",
       "attribution": {
         "© Mapbox": "https://www.mapbox.com/about/maps",
-        "© OpenStreetMap": "http://www.openstreetmap.org/copyright"
+        "© OpenStreetMap": "https://www.openstreetmap.org/copyright"
       }
     },
     "mapbox_colour": {
@@ -24,7 +24,7 @@
       "accessToken": "pk.eyJ1IjoiZGJhdXN6dXMiLCJhIjoiY2p5Nmt3bm4wMGhzeTNjbGVxOGZyZG5qZCJ9.9naYTbockHur5X8WO3nsjQ",
       "attribution": {
         "© Mapbox": "https://www.mapbox.com/about/maps",
-        "© OpenStreetMap": "http://www.openstreetmap.org/copyright"
+        "© OpenStreetMap": "https://www.openstreetmap.org/copyright"
       }
     },
     "mapbox_labels": {
@@ -36,7 +36,7 @@
       "accessToken": "pk.eyJ1IjoiZGJhdXN6dXMiLCJhIjoiY2p5Nmt3bm4wMGhzeTNjbGVxOGZyZG5qZCJ9.9naYTbockHur5X8WO3nsjQ",
       "attribution": {
         "© Mapbox": "https://www.mapbox.com/about/maps",
-        "© OpenStreetMap": "http://www.openstreetmap.org/copyright"
+        "© OpenStreetMap": "https://www.openstreetmap.org/copyright"
       }
     },
     "global_cities": {
@@ -86,6 +86,9 @@
   },
   "locales": {
     "Global": {
+      "plugins": [
+        "${MAPP}/plugins/tabulator.js"
+      ],
       "minZoom": 3,
       "maxZoom": 15,
       "showScaleBar": true,
@@ -114,6 +117,9 @@
     },
     "UK": {
       "name": "United Kingdom",
+      "plugins": [
+        "${MAPP}/plugins/tabulator.js"
+      ],
       "extent": {
         "north": 63,
         "east": 7,
@@ -130,13 +136,19 @@
       "maxZoom": 17,
       "layers": {
         "mapbox_base": {
+          "template": "mapbox_base",
           "display": true
         },
         "mapbox_labels": {
+          "template": "mapbox_labels",
           "display": true
         },
-        "uk_grocery": {},
-        "seamless_leeds": {}
+        "uk_grocery": {
+          "template": "uk_grocery"
+        },
+        "seamless_leeds": {
+          "template": "seamless_leeds"
+        }
       }
     },
     "Mumbai": {

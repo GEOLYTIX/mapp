@@ -5,49 +5,107 @@
 
 console.log('queryparams_toolbar')
 
+const MIN_DAYS = 0;
+const MAX_DAYS = 31;
+const DEFAULT_DAYS = 10;
+
 mapp.ui.utils.tabulator ??= {
     toolbar: {},
     formatter: {}
+};
+
+// The queryparams key is used by the generic tabulator toolbar.
+mapp.ui.utils.tabulator.toolbar ??= {};
+mapp.ui.utils.tabulator.toolbar.flood_queryparams = queryparams;
+
+function parseValidDays(value) {
+    if (typeof value === 'number') {
+        return Number.isInteger(value) && value >= MIN_DAYS && value <= MAX_DAYS
+            ? value
+            : null;
+    }
+
+    if (typeof value === 'string') {
+        const trimmed = value.trim();
+        if (!/^\d+$/.test(trimmed)) return null;
+        const parsed = Number(trimmed);
+        return Number.isInteger(parsed) && parsed >= MIN_DAYS && parsed <= MAX_DAYS
+            ? parsed
+            : null;
+    }
+
+    return null;
 }
 
-Object.assign(mapp.ui.utils.tabulator.toolbar, {
-    queryparams
-})
+function normalizeInitialDays(value) {
+    const parsed = parseValidDays(value);
+    if (parsed !== null) return parsed;
+
+    const numeric = typeof value === 'string' && value.trim() === ''
+        ? NaN
+        : Number(value);
+
+    if (!Number.isFinite(numeric)) return DEFAULT_DAYS;
+
+    return Math.min(MAX_DAYS, Math.max(MIN_DAYS, Math.round(numeric)));
+}
 
 function queryparams(dataview) {
+    dataview.queryparams ??= {};
 
-    // Return a slider to select the number of days 
-    const slider = mapp.ui.elements.slider({
-        label: 'Select the Flood Duration in Days',
-        min: 0,
-        max: 31,
-        val: parseInt(dataview.queryparams.days_selected),
-        callback: (e) => {
-            // Set the query parameter to the value of the selected days
-            dataview.queryparams.days_selected = e
-        }
-    })
+    const initialDays = normalizeInitialDays(dataview.queryparams.days_selected);
+    dataview.queryparams.days_selected = initialDays;
 
-    // Return a dropdown to select the month 
-    const dropdown = mapp.ui.elements.dropdown({
-        label: 'Select the Month',
-        entries: options,
-        // Set the default value to the value of the query parameter (note jan = January, feb = February, etc.)
-        placeholder: options.find(option => option.option === dataview.queryparams.month_selected).title,
-        callback: (e, entry) => {
-            // Set the query parameter to the value of the selected month
-            dataview.queryparams.month_selected = entry.option;
-            dataview.queryparams.month_selected_pretty = entry.title[0];
-        }
-    })
+    const selectedMonth =
+        options.find(option => option.option === dataview.queryparams.month_selected) ||
+        options[0];
+    dataview.queryparams.month_selected = selectedMonth.option;
+    dataview.queryparams.month_selected_pretty = selectedMonth.title[0];
+
     // Return a Save button to save the query parameters and re-run the query
     const saveBtn = mapp.utils.html.node`
       <button
         class="flat wide bold primary-colour"
         onclick=${() => {
             dataview.update();
+        }}>Save</button>`;
+
+    // Return a slider to select the number of days
+    const slider = mapp.ui.elements.slider({
+        label: 'Select the Flood Duration in Days',
+        min: MIN_DAYS,
+        max: MAX_DAYS,
+        val: initialDays,
+        numericChecks: (value) => parseValidDays(value) !== null,
+        callback: (e) => {
+            const validDays = parseValidDays(e);
+            if (validDays === null) {
+                saveBtn.disabled = true;
+                return;
+            }
+
+            saveBtn.disabled = false;
+            // Set the query parameter to the value of the selected days
+            dataview.queryparams.days_selected = validDays;
         }
-        }>Save</button>`;
+    });
+
+    // Return a dropdown to select the month
+    const dropdown = mapp.ui.elements.dropdown({
+        label: 'Select the Month',
+        // The dropdown stores the selection in the entries.
+        entries: options.map(option => ({ ...option })),
+        // Set the default value to the value of the query parameter (note jan = January, feb = February, etc.)
+        placeholder: selectedMonth.title,
+        callback: (e, entry) => {
+            const matched = options.find(option => option.option === entry?.option);
+            if (!matched) return;
+
+            // Set the query parameter to the value of the selected month
+            dataview.queryparams.month_selected = matched.option;
+            dataview.queryparams.month_selected_pretty = matched.title[0];
+        }
+    });
 
     return mapp.utils.html`
   <div style="width: 100%;">
