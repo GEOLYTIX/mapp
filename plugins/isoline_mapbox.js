@@ -295,12 +295,15 @@ function isoline_mapbox_location_entry(entry) {
     return;
   }
 
-  // Assign entry params to defaults
-  entry.params = {
-    btn_label: mapp.dictionary.travel_time_request,
-    ...defaultParams,
-    ...entry.params,
-  };
+  // Assign entry params to defaults.
+  // The panel elements are kept on a re-render and must share the params object with the request.
+  if (entry._params !== entry.params) {
+    entry._params = entry.params = {
+      btn_label: mapp.dictionary.travel_time_request,
+      ...defaultParams,
+      ...entry.params,
+    };
+  }
 
   entry.api_elements = [];
 
@@ -320,14 +323,7 @@ function isoline_mapbox_location_entry(entry) {
         )}
       <button
         class="flat wide bold primary-colour"
-        onclick=${() => {
-          if (entry.L) {
-            entry.location.layer.mapview.Map.removeLayer(entry.L);
-            delete entry.L;
-          }
-          delete entry.value;
-          entry.show();
-        }}>${entry.params.btn_label}`,
+        onclick=${() => requestIsoline(entry)}>${entry.params.btn_label}`,
     });
 
     entry.api_elements.push(editDrawer);
@@ -335,7 +331,57 @@ function isoline_mapbox_location_entry(entry) {
 
   entry.api ??= entry_api;
 
-  return mapp.ui.locations.entries.geometry(entry);
+  const node = mapp.ui.locations.entries.geometry(entry);
+
+  // The panel has a button to request the isoline geometry.
+  if (entry.edit && entry.params.panel) return node;
+
+  entry.retry_btn = mapp.utils.html.node`<button
+    class='flat wide bold primary-colour'
+    onclick=${() => requestIsoline(entry)}>${entry.params.btn_label}`;
+
+  showRetry(entry);
+
+  return mapp.utils.html.node`${node}${entry.retry_btn}`;
+}
+
+/**
+@function requestIsoline
+
+@description
+The current isoline is removed before a new isoline is requested.
+
+@param {Object} entry The location infoj entry
+*/
+function requestIsoline(entry) {
+  entry.location.removeLayer(entry);
+  delete entry.value;
+  delete entry.error;
+  delete entry.unsaved;
+  entry.disabled = false;
+
+  const chkbox = entry.chkbox?.querySelector('input');
+  if (chkbox) chkbox.disabled = false;
+
+  showRetry(entry);
+  entry.show();
+}
+
+/**
+@function showRetry
+
+@description
+The retry button is only shown if the last isoline could not be created or saved.
+
+@param {Object} entry The location infoj entry
+*/
+function showRetry(entry) {
+  if (!entry.retry_btn) return;
+
+  // The value may have been replaced by an edit since.
+  const unsaved = entry.unsaved && entry.unsaved === entry.value;
+
+  entry.retry_btn.style.display = entry.error || unsaved ? '' : 'none';
 }
 
 /**
@@ -363,16 +409,31 @@ async function entry_api(entry = this) {
   entry.pin ??= entry.location.infoj.find((lookup) => lookup.type === 'pin');
 
   if (Array.isArray(entry.pin?.value)) {
-    // Transform pin coordinates to latitude and longitude array.
+    // Transform pin coordinates to latitude and longitude array using pin SRID first.
     entry.params.lnglat = ol.proj.transform(
       entry.pin.value,
-      `EPSG:${entry?.location?.layer?.srid || entry.pin.srid || '3857'}`,
+      `EPSG:${
+        entry.pin.srid ||
+        entry?.location?.layer?.srid ||
+        entry?.location?.layer?.mapview?.srid ||
+        '3857'
+      }`,
       'EPSG:4326',
     );
   }
 
   if (!entry.params.lnglat) {
     console.warn('No lnglat param for Mapbox isoline generation.');
+    entry.display = false;
+    entry.error = true;
+    entry.disabled = true;
+    const chkbox = entry.chkbox?.querySelector('input');
+    if (chkbox) {
+      chkbox.checked = false;
+      chkbox.disabled = true;
+    }
+    showRetry(entry);
+    entry.location.view?.classList.remove('disabled');
     return;
   }
 
@@ -384,7 +445,7 @@ async function entry_api(entry = this) {
 
   const params = filterParams(entry.params);
 
-  await mapp.utils
+  const request = mapp.utils
     .xhr(
       `${entry.params.url}/${entry.params.profile}/${entry.params.lng},${
         entry.params.lat
@@ -394,60 +455,175 @@ async function entry_api(entry = this) {
       // The location no longer exists.
       if (!entry.location.remove) return;
 
+      // A newer request replaces this response.
+      if (entry.request !== request) return;
+
       if (response instanceof Error) {
         mapp.ui.elements.alert({
           title: mapp.dictionary.travel_time_request,
           text: mapp.dictionary.failed_to_generate_isoline_alert,
         });
+        entry.display = false;
+        entry.error = true;
         entry.disabled = true;
         return;
       }
 
+      const geometry = response?.features?.[0]?.geometry;
+
       // No isoline could be created from the request parameter.
-      if (!response.features) {
+      if (!geometry?.coordinates?.length) {
         console.warn(response);
         entry.display = false;
+        entry.error = true;
         entry.disabled = true;
 
         // Update the label to say the isoline could not be created.
-        entry.label = `${mapp.dictionary.failed_to_generate_isoline} ${entry.label}`;
+        entry._label ??= entry.label;
+        entry.label = `${mapp.dictionary.failed_to_generate_isoline} ${entry._label}`;
 
         return;
       }
 
-      const coords = response.features[0].geometry.coordinates[0].map((coord) =>
-        ol.proj.transform(coord, `EPSG:4326`, `EPSG:${entry.srid}`),
-      );
+      delete entry.error;
+      entry.label = entry._label ?? entry.label;
 
-      // Assign feature geometry as new value.
-      entry.value = {
-        type: 'Polygon',
-        coordinates: [coords],
-      };
+      // An earlier isoline must not be stored after this isoline.
+      await entry.saving;
 
-      entry.field &&
-        (await mapp.utils.xhr({
+      if (!entry.location.remove) return;
+
+      if (entry.request !== request) return;
+
+      // Assign feature geometry as new value, preserving holes and MultiPolygon parts.
+      entry.value = transformGeometry(geometry, entry.srid);
+
+      delete entry.unsaved;
+
+      const saved =
+        entry.field &&
+        (await (entry.saving = mapp.utils.xhr({
           method: 'POST',
           url:
             `${entry.location.layer.mapview.host}/api/query?` +
             mapp.utils.paramString({
               template: 'location_update',
               locale: entry.location.layer.mapview.locale.key,
-              layer: entry.location.layer.key,
+              layer:
+                entry.location.layer.params?.layer_template ||
+                entry.location.layer.key,
               table: entry.location.table,
               id: entry.location.id,
             }),
           body: JSON.stringify({
             [entry.field]: entry.value,
           }),
-        }));
+        })));
+
+      if (!entry.location.remove || entry.request !== request) return;
+
+      if (saved instanceof Error) {
+        // The isoline is displayed but the location has not been updated.
+        entry.unsaved = entry.value;
+        mapp.ui.elements.alert({
+          text: mapp.dictionary.location_update_failed,
+        });
+      }
+    })
+    .catch((err) => {
+      if (!entry.location.remove || entry.request !== request) return;
+
+      // The response could not be decoded or transformed.
+      console.error(err);
+      mapp.ui.elements.alert({
+        title: mapp.dictionary.travel_time_request,
+        text: mapp.dictionary.failed_to_generate_isoline_alert,
+      });
+      entry.display = false;
+      entry.error = true;
+      entry.disabled = true;
     })
     .finally(async () => {
-      if (entry.dependents) {
-        await entry.location.syncFields(entry.dependents);
+      if (!entry.location.remove || entry.request !== request) return;
+
+      const chkbox = entry.chkbox?.querySelector('input');
+      if (entry.error && chkbox) {
+        chkbox.checked = false;
+        chkbox.disabled = true;
       }
-      entry.blocking && entry.location.view.dispatchEvent(new Event('render'));
+
+      showRetry(entry);
+
+      // The dependents rely on the stored isoline.
+      if (entry.dependents && !entry.error && !entry.unsaved) {
+        // The response of an earlier sync must not replace the current values.
+        await entry.syncing?.catch(() => {});
+
+        if (!entry.location.remove || entry.request !== request) return;
+
+        entry.syncing = entry.location.syncFields(entry.dependents);
+        await entry.syncing;
+
+        if (!entry.location.remove || entry.request !== request) return;
+      }
+
+      if (entry.blocking) {
+        entry.location.view?.classList.remove('disabled');
+        entry.location.view?.dispatchEvent(new Event('render'));
+      }
     });
+
+  entry.request = request;
+
+  // Wait for a newer request which replaces this request.
+  for (let latest; latest !== entry.request; ) {
+    latest = entry.request;
+    await latest;
+  }
+}
+
+// An isoline without an area must not be stored.
+function checkRings({ coordinates, type }) {
+  const polygons = { MultiPolygon: coordinates, Polygon: [coordinates] }[type];
+
+  for (const polygon of polygons || []) {
+    if (!polygon?.length || polygon.some((ring) => !(ring?.length > 2))) {
+      throw new Error('Invalid isoline ring.');
+    }
+  }
+}
+
+function transformRing(ring, srid) {
+  if (String(srid) === '4326') {
+    return ring.map((coord) => [...coord]);
+  }
+  return ring.map((coord) =>
+    ol.proj.transform(coord, 'EPSG:4326', `EPSG:${srid}`),
+  );
+}
+
+function transformGeometry(geometry, srid) {
+  checkRings(geometry);
+
+  if (geometry.type === 'Polygon') {
+    return {
+      type: 'Polygon',
+      coordinates: geometry.coordinates.map((ring) =>
+        transformRing(ring, srid),
+      ),
+    };
+  }
+
+  if (geometry.type === 'MultiPolygon') {
+    return {
+      type: 'MultiPolygon',
+      coordinates: geometry.coordinates.map((polygon) =>
+        polygon.map((ring) => transformRing(ring, srid)),
+      ),
+    };
+  }
+
+  return geometry;
 }
 
 mapp.ui.elements.isoline_mapbox = {
@@ -591,6 +767,8 @@ Coordinates array for the isochrone origin.
 The layer object for the drawing interaction.
 */
 function geometryFunction(coordinates, layer) {
+  const interaction = layer.mapview.interaction;
+
   layer.mapview.interaction.wait = true;
   layer.mapview.Map.getTargetElement().style.cursor = 'wait';
 
@@ -615,7 +793,11 @@ function geometryFunction(coordinates, layer) {
       )}`,
     )
     .then((response) => {
+      // The interaction has been finished or replaced.
+      if (layer.mapview.interaction !== interaction) return;
+
       if (response instanceof Error) {
+        layer.mapview.Map.getTargetElement().style.cursor = 'crosshair';
         mapp.ui.elements.alert({
           title: mapp.dictionary.travel_time_request,
           text: mapp.dictionary.failed_to_generate_isoline_alert,
@@ -624,8 +806,12 @@ function geometryFunction(coordinates, layer) {
         return;
       }
 
-      if (!response.features) {
-        console.log(response);
+      layer.mapview.Map.getTargetElement().style.cursor = 'crosshair';
+
+      const geometry = response?.features?.[0]?.geometry;
+
+      if (!geometry?.coordinates?.length) {
+        console.warn(response);
         layer.mapview.interaction.finish();
         mapp.ui.elements.alert({
           title: mapp.dictionary.travel_time_request,
@@ -633,11 +819,13 @@ function geometryFunction(coordinates, layer) {
         });
         return;
       }
+
+      checkRings(geometry);
 
       const feature = layer.mapview.interaction.format.readFeature(
         {
           type: 'Feature',
-          geometry: response.features[0].geometry,
+          geometry,
         },
         {
           dataProjection: `EPSG:4326`,
@@ -666,6 +854,7 @@ function geometryFunction(coordinates, layer) {
       // Set timeout to for the drawend popup to appear after async onchange event popup.
       setTimeout(
         () =>
+          layer.mapview.interaction === interaction &&
           layer.mapview.popup({
             coords:
               layer.mapview.interaction.vertices[
@@ -676,5 +865,17 @@ function geometryFunction(coordinates, layer) {
           }),
         100,
       );
+    })
+    .catch((err) => {
+      // The response could not be decoded or transformed.
+      console.error(err);
+
+      if (layer.mapview.interaction !== interaction) return;
+
+      layer.mapview.interaction.finish();
+      mapp.ui.elements.alert({
+        title: mapp.dictionary.travel_time_request,
+        text: mapp.dictionary.failed_to_generate_isoline_alert,
+      });
     });
 }

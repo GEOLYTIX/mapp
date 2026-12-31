@@ -6,9 +6,12 @@ mapp.layer.featureFormats.centerOfMassCircle = centerOfMassCircle
 
 function centerOfMassCircle(layer, features) {
 
-  const formatGeojson = new ol.format.GeoJSON
+  const formatGeojson = new ol.format.GeoJSON()
 
   mapp.layer.featureFields.reset(layer);
+
+  const layerSrid = String(layer.srid || '4326');
+  const mapSrid = String(layer.mapview?.srid || '3857');
 
   return features.map((feature) => {
 
@@ -18,9 +21,20 @@ function centerOfMassCircle(layer, features) {
       layer.featureFields[field].values.push(feature.properties[field]);
     })
 
-    const center = turf.centerOfMass(feature.geometry)
+    let geojsonGeometry = feature.geometry;
 
-    const area = turf.area(feature.geometry)
+    // Turf requires WGS84 (EPSG:4326) geographic coordinates.
+    if (layerSrid !== '4326') {
+      const olGeom = formatGeojson.readGeometry(feature.geometry, {
+        dataProjection: `EPSG:${layerSrid}`,
+        featureProjection: 'EPSG:4326',
+      });
+      geojsonGeometry = formatGeojson.writeGeometryObject(olGeom);
+    }
+
+    const center = turf.centerOfMass(geojsonGeometry)
+
+    const area = turf.area(geojsonGeometry)
 
     const radius =  Math.sqrt(area/Math.PI) / 1000
 
@@ -29,8 +43,8 @@ function centerOfMassCircle(layer, features) {
     return new ol.Feature({
       id: feature.id,
       geometry: formatGeojson.readGeometry(circle.geometry, {
-        dataProjection: 'EPSG:' + layer.srid,
-        featureProjection: 'EPSG:' + layer.mapview.srid,
+        dataProjection: 'EPSG:4326',
+        featureProjection: `EPSG:${mapSrid}`,
       }),
       ...feature.properties
     })
