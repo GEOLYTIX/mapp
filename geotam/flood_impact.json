@@ -52,7 +52,7 @@
                 "src": "${GEOTAM}/queries/flood_impact.sql"
             },
             "toolbar": {
-                "queryparams": {}
+                "flood_queryparams": {}
             },
             "reload": true,
             "queryparams": {

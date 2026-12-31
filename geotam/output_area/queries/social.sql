@@ -1,11 +1,22 @@
-WITH x AS (
+WITH totals AS (
     SELECT
-        round((abhrp::numeric / NULLIF((abhrp + c1hrp + c2hrp + dehrp)::numeric, 0)) * 100, 0) as abhrp,
-        round((c1hrp::numeric / NULLIF((abhrp + c1hrp + c2hrp + dehrp)::numeric, 0)) * 100, 0) as c1hrp,
-        round((c2hrp::numeric / NULLIF((abhrp + c1hrp + c2hrp + dehrp)::numeric, 0)) * 100, 0) as c2hrp,
-        round((dehrp::numeric / NULLIF((abhrp + c1hrp + c2hrp + dehrp)::numeric, 0)) * 100, 0) as dehrp
+        abhrp::numeric AS abhrp,
+        c1hrp::numeric AS c1hrp,
+        c2hrp::numeric AS c2hrp,
+        dehrp::numeric AS dehrp,
+        -- The total is null if any category is unknown. Shares of the known categories would be overstated.
+        NULLIF((abhrp + c1hrp + c2hrp + dehrp)::numeric, 0) AS total
     FROM ${table}
     WHERE id = %{id}
+),
+x AS (
+    SELECT
+        round((abhrp / total) * 100, 0) AS abhrp,
+        round((c1hrp / total) * 100, 0) AS c1hrp,
+        round((c2hrp / total) * 100, 0) AS c2hrp,
+        round((dehrp / total) * 100, 0) AS dehrp
+    FROM totals
+    WHERE total IS NOT NULL
 )
 
 SELECT
