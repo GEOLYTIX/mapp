@@ -2359,8 +2359,16 @@ async function sendRequests(
   if (failedCount > 0) {
     mapp.ui.elements.alert({ text: mapp.dictionary.location_update_failed });
 
-    // The layer must show the records which have been saved.
-    if (results.some((result) => result.ok)) _this.layer?.reload?.();
+    if (results.some((result) => result.ok)) {
+      // The layer must show the records which have been saved.
+      _this.layer?.reload?.();
+
+      // A pending update may be older than the saved records. The table is updated once there are no more edits.
+      if (isCurrent()) {
+        saves.stale = true;
+        refreshStale(_this);
+      }
+    }
     return;
   }
 
