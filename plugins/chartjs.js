@@ -218,8 +218,10 @@ function create(_this) {
   // Await initialisation of ChartJS object.
   _this.ChartJS = new Chart(canvas, _this.chart);
 
-  _this.noDataMask =
-    typeof this.noDataMask === 'string' ? this.noDataMask : 'No Data';
+  if (_this.noDataMask !== false) {
+    _this.noDataMask =
+      typeof _this.noDataMask === 'string' ? _this.noDataMask : 'No Data';
+  }
 
   // Assign setData method
   _this.setData ??= setData;
@@ -334,7 +336,9 @@ function setData(data) {
     // Update the chartjs object.
     this.ChartJS.update();
   } else {
-    delete this.ChartJS.data;
+    // The chart must not show the previous data.
+    this.ChartJS.data = { datasets: [], labels: [] };
+    this.ChartJS.update();
   }
 
   // Execute setDataCallback method if defined as function.
@@ -407,10 +411,14 @@ function tooltip(tooltip, chart) {
       // Create callback method from options.
       const callback = (context) => {
         // First callback will receive context as object.
-        return mapp.ui.utils.chartjs.formatter[key](
-          context.raw || context,
-          tooltip,
-        );
+        const val =
+          context && typeof context === 'object' && 'raw' in context
+            ? context.raw
+            : context;
+
+        if (val === null || val === undefined) return val;
+
+        return mapp.ui.utils.chartjs.formatter[key](val, tooltip);
       };
 
       // Compose callback method from previous methods.
@@ -457,7 +465,14 @@ function round(val, opt) {
 
 function subtract(val, opt) {
   // val and opt.subtract must be numbers.
-  if (isNaN(val) || isNaN(opt.add)) return val;
+  if (
+    val === null ||
+    val === '' ||
+    opt?.subtract === null ||
+    isNaN(val) ||
+    isNaN(opt?.subtract)
+  )
+    return val;
 
   // Subtract number from value.
   const value = val - opt.subtract;
