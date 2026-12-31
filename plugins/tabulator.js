@@ -206,12 +206,6 @@ const saveState = new WeakMap();
 function getSaveState(dataview) {
   if (!saveState.has(dataview)) {
     saveState.set(dataview, {
-      // An update requested after a save has not settled.
-      refreshing: false,
-
-      // The update to be requested once the pending update has settled.
-      next: undefined,
-
       // The table is being cleared.
       clearing: false,
 
@@ -447,9 +441,6 @@ function setData(data) {
   }
 
   const saves = getSaveState(this);
-
-  // The data must not be older than the last save. A later refresh is already queued.
-  if (!saves.clearing && saves.refreshing && saves.next) return;
 
   // The data must not discard edits. The data will be requested again once the edits have been saved.
   if (
@@ -986,11 +977,8 @@ function addRowData(rows, table, rowData) {
 function recordEdit(_this, commit) {
   const { baseline, cell, field, rowData } = commit;
 
-  // A custom method is responsible for the edits of its table.
-  if (!hasDefaultSave(_this)) {
-    cell.getElement()?.classList?.add('tabulator-edited');
-    return;
-  }
+  // A custom method is responsible for the edits of its table. The cell has been marked, and may have been saved already.
+  if (!hasDefaultSave(_this)) return;
 
   const saves = getSaveState(_this);
   const value = fieldValue(_this.Tabulator, rowData, field);
@@ -1023,6 +1011,13 @@ function recordCommit(_this) {
   if (!commit) return;
   if (commit.cell.getElement()?.classList?.contains('tabulator-editing')) return;
   recordEdit(_this, commit);
+}
+
+// The record will have another value. The original value must be saved if it is restored, regardless of an earlier save which is still pending.
+function rejectEdit(saves, edit) {
+  edit.baseline = undefined;
+  edit.rejected = (edit.rejected ?? 0) + 1;
+  saves.submitted.delete(edit);
 }
 
 function removeEdit(saves, edit) {
@@ -1140,31 +1135,14 @@ function refreshStale(_this) {
   if (saves.stale && !isTableEditing(_this)) refresh(_this);
 }
 
-// Edits are not discarded by the data from this update. Updates are requested one at a time to prevent an older response from replacing a newer one.
-async function refresh(_this, update = _this.update) {
+// Edits are not discarded by the data from this update.
+function refresh(_this, update = _this.update) {
   if (typeof update !== 'function') return;
 
-  const saves = getSaveState(_this);
-
-  saves.next = update;
-
   // The deferred data is requested with this update.
-  saves.stale = false;
+  getSaveState(_this).stale = false;
 
-  if (saves.refreshing) return;
-
-  saves.refreshing = true;
-
-  try {
-    while (saves.next) {
-      const next = saves.next;
-      saves.next = undefined;
-      await next.call(_this);
-    }
-  } finally {
-    saves.refreshing = false;
-    saves.next = undefined;
-  }
+  return update.call(_this);
 }
 
 // The formatters which show a number in the format of a locale.
@@ -2085,6 +2063,7 @@ The location_update template permits a single key for each jsonb value. The json
 @returns {Object} The requests array, and the failedCount of edits which can not be saved.
 */
 function saveRequests(_this, edits) {
+  const saves = getSaveState(_this);
   const saveParams = _this.toolbar.save_edits;
   const saveTable = saveParams.table ?? _this.layer?.table;
   const baseQueryParams = saveParams.query_params || {};
@@ -2102,6 +2081,7 @@ function saveRequests(_this, edits) {
     committed: edit.value,
     edit,
     field,
+    rejected: edit.rejected,
     value: fieldValue(_this.Tabulator, edit.rowData, edit.field),
   });
 
@@ -2129,8 +2109,7 @@ function saveRequests(_this, edits) {
       )
     ) {
       failedCount++;
-      // The record will have the other value. The original value must be saved if it is restored.
-      value.edit.baseline = undefined;
+      rejectEdit(saves, value.edit);
       return;
     }
 
@@ -2146,10 +2125,8 @@ function saveRequests(_this, edits) {
     for (const edit of edits) {
       const field = mappedField(saveParams.save_map, edit.rowData);
 
-      // Only a single value can be saved for each mapped row.
-      if (!field || editedFields.has(field)) {
+      if (!field) {
         failedCount++;
-        edit.baseline = undefined;
         continue;
       }
 
@@ -2290,7 +2267,14 @@ function defaultBodies(_this, values) {
     });
   }
 
+  // Equal values for the same field of a record are saved once.
+  const jsonFields = new Map();
   for (const item of values.filter(isJson)) {
+    if (!jsonFields.has(item.field)) jsonFields.set(item.field, []);
+    jsonFields.get(item.field).push(item);
+  }
+
+  for (const [field, items] of jsonFields) {
     // The body key must be the field of the editable jsonb entry.
     const entry = _this.layer?.infoj?.find(
       (entry) =>
@@ -2298,16 +2282,16 @@ function defaultBodies(_this, values) {
         !entry.query &&
         typeof entry.field === 'string' &&
         entry.jsonb_field === json.field &&
-        entry.jsonb_key === item.field
+        entry.jsonb_key === field
     );
 
     bodies.push({
       body: {
         [entry?.field ?? json.field]: {
-          jsonb: { [json.field]: { [item.field]: item.value } },
+          jsonb: { [json.field]: { [field]: items[0].value } },
         },
       },
-      values: [item],
+      values: items,
     });
   }
 
@@ -2347,7 +2331,8 @@ async function sendRequests(
     for (const item of req.items) {
       const { edit, value } = item;
 
-      if (ok) edit.baseline = value;
+      // The value has been overwritten by another edit of the same record.
+      if (ok && item.rejected === edit.rejected) edit.baseline = value;
 
       // The cell has been submitted again by a later save.
       if (saves.submitted.get(edit) !== item) continue;
@@ -2456,10 +2441,11 @@ async function sendRequests(
     });
   }
 
-  // The update would replace a cell which has been edited while saving.
-  if (!current || refreshed || hasTableEdits(_this)) return;
+  if (!current || refreshed) return;
 
-  refresh(_this);
+  // The update would replace a cell which has been edited while saving.
+  if (hasTableEdits(_this)) saves.stale = true;
+  else refresh(_this);
 }
 
 /**
