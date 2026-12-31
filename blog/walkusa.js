@@ -15,7 +15,6 @@ function init(_xyz) {
     _xyz.mapview.create({
         scrollWheelZoom: true,
         target: document.getElementById('map'),
-        scrollWheelZoom: true,
         attribution: {
         target: document.querySelector('#Attribution > .attribution'),
         links: {
@@ -68,19 +67,26 @@ function init(_xyz) {
             <div style="display: inline-block;"><h2>WALKING AMERICA</h2></div></div>
             <div>${info}`;
 
-            let _info = new ol.Overlay({
-              element: container,
-              position: proj([41.679, 105.025]),
-              positioning: 'center-center',
-              offset: [-20, 0]
-            });
+            const defaultAnchor = [-98.5795, 39.8283];
+            const currentGeo = JSON.parse(current_location);
+            const routeCoords = proj(currentGeo?.coordinates) ? currentGeo.coordinates : defaultAnchor;
+            const infoPosition = proj(routeCoords);
 
-            _xyz.map.addOverlay(_info);
+            if (infoPosition) {
+              let _info = new ol.Overlay({
+                element: container,
+                position: infoPosition,
+                positioning: 'bottom-center',
+                offset: [0, -20]
+              });
+
+              _xyz.map.addOverlay(_info);
+            }
 
             location.geometries.map(l => l.setZIndex(3000));
 
             let currentMarker = _xyz.mapview.geoJSON({
-              geometry: JSON.parse(current_location),
+              geometry: currentGeo,
               style: new ol.style.Style({
                 image: new ol.style.Circle({
                   fill: new ol.style.Fill({
@@ -101,26 +107,17 @@ function init(_xyz) {
 
             // begin streetview 
 
-            const lnglat = JSON.parse(current_location).coordinates
-
-            /*const src = `${_xyz.host}/api/proxy?uri=`
-            + `https://maps.googleapis.com/maps/api/streetview?`
-            + `location=${lnglat[1]},${lnglat[0]}%26source=outdoor%26size=300x230&provider=GOOGLE`;*/
+            const svLng = parseFloat(routeCoords[0]);
+            const svLat = parseFloat(routeCoords[1]);
 
             const src = `${_xyz.host}/api/proxy?uri=`
             + `https://maps.googleapis.com/maps/api/streetview?`
-            + `location=25.8054063,-80.1228217%26source=outdoor%26size=300x230&provider=GOOGLE`
-
-            /*document.getElementById('current-sv').appendChild(_xyz.utils.html.node`
-              <div style="background-color: rgba(0, 0, 0, 0.1); padding: 5px; border-radius: 2px;">
-              <a target="_blank"
-              href="${'https://www.google.com/maps?cbll=' + lnglat[1] + ',' + lnglat[0] + '&layer=c'}">
-              <img src="${src}" style="border-radius: 2px;">`);*/
+            + `location=${svLat},${svLng}%26source=outdoor%26size=300x230&provider=GOOGLE`;
 
             document.getElementById('current-sv').appendChild(_xyz.utils.html.node`
               <div style="background-color: rgba(0, 0, 0, 0.1); padding: 5px; border-radius: 2px;">
               <a target="_blank"
-               href="https://www.google.com/maps?cbll=25.8054063,-80.1228217,3a,75y,202.27h,84.14t&layer=c">
+               href="${`https://www.google.com/maps?cbll=${svLat},${svLng}&layer=c`}">
                <img src="${src}" style="border-radius: 2px;">`)
 
             // end streetview 
@@ -129,24 +126,32 @@ function init(_xyz) {
               return
             }
 
-            let overlay = pulsatingCircleAnimation(JSON.parse(current_location));
-            _xyz.map.addOverlay(overlay);
+            let overlay = pulsatingCircleAnimation(currentGeo);
+            if (overlay) _xyz.map.addOverlay(overlay);
         }
     });
 
     function proj(coordinates){
+      if (!Array.isArray(coordinates) || coordinates.length < 2) return null;
 
       let lng = parseFloat(coordinates[0]),
           lat = parseFloat(coordinates[1]);
 
-      return ol.proj.transform([lng, lat], 'EPSG:4326', `EPSG:${_xyz.mapview.srid}`);
+      if (!Number.isFinite(lng) || !Number.isFinite(lat) || lng < -180 || lng > 180 || lat < -90 || lat > 90) {
+        return null;
+      }
+
+      const transformed = ol.proj.transform([lng, lat], 'EPSG:4326', `EPSG:${_xyz.mapview.srid}`);
+      return transformed.every(Number.isFinite) ? transformed : null;
     }
 
-    function pulsatingCircleAnimation(coordinates) {
+    function pulsatingCircleAnimation(geometry) {
+        const position = proj(geometry?.coordinates);
+        if (!position) return null;
      
         return new ol.Overlay({
             element: _xyz.utils.html.node`<div class="hello">`,
-            position: proj(coordinates.coordinates),
+            position,
             positioning: 'center-center',
             offset: [0, 0]
         });

@@ -57,14 +57,16 @@ We restrict drawing to areas for this layer and make this layer role restricted.
     },
     {
       "title": "Likes",
-      "field": "likes_sum",
+      "query": "likes_sum",
+      "run": true,
       "inline": true,
+      "nullValue": "0",
       "queryparams": {
         "id": true
       },
       "template": {
         "key": "likes_sum",
-        "template": "SELECT sum(likes) FROM locations, scratch WHERE ST_INTERSECTS(locations.geom, scratch.geom) AND scratch.id = %{id}",
+        "template": "SELECT COALESCE(SUM(locations.likes), 0) FROM locations JOIN scratch ON ST_INTERSECTS(locations.geom, scratch.geom) WHERE scratch.id = %{id}",
         "value_only": true
       }
     }
@@ -72,10 +74,10 @@ We restrict drawing to areas for this layer and make this layer role restricted.
 }
 ```
 
-We added a field entry for the "likes_sum" field to the infoj entries array. Only this field doesn't exist but should look up a query template which we define as a SQL template string.
+We added a query entry for `"likes_sum"` with `"run": true` to the infoj entries array (omitting `"field"` because `"value_only": true` returns a scalar value directly). Using `COALESCE(SUM(locations.likes), 0)` together with `"nullValue": "0"` ensures zero likes and polygons containing no locations render `0`.
 
 ```SQL
-SELECT sum(likes) FROM locations, scratch WHERE ST_INTERSECTS(locations.geom, scratch.geom) AND scratch.id = %{id};
+SELECT COALESCE(SUM(locations.likes), 0) FROM locations JOIN scratch ON ST_INTERSECTS(locations.geom, scratch.geom) WHERE scratch.id = %{id};
 ```
 
 The id from the scratch layer will be provided as query param and substituted in the query template to return a sum of likes for all locations geometries intersecting with the scratch geometry.

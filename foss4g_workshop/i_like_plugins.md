@@ -24,17 +24,17 @@ mapp.ui.locations.entries.i_like = i_like
 
 function i_like(entry) {
 
-  return mapp.utils.html.node`
-  <div>Likes: ${entry.value}</div>
-  <button 
-    style="height: 100px;" onclick=${update_field}>
-    <embed 
-      style="height: 100%; pointer-events: none;"
-      src="https://geolytix.github.io/mapp/foss4g_workshop/thumb-up.svg" />`
+  return mapp.utils.html.node`<div>
+    <div>Likes: ${entry.value ?? 0}</div>
+    <button style="height: 100px;" onclick=${like}>
+      <embed
+        style="height: 100%; pointer-events: none;"
+        src="https://geolytix.github.io/mapp/foss4g_workshop/thumb-up.svg" />
+    </button>`
 
-  function update_field() {
+  function like() {
 
-    entry.newValue = entry.value+1
+    entry.newValue = (entry.value || 0) + 1
     entry.location.update()
   }
 }
@@ -55,14 +55,17 @@ A fields must be added to the locations table to store the likes count.
 ALTER TABLE locations ADD COLUMN likes integer default 0;
 ```
 
-We can now add the entry for the plugin to the locations infoj entries.
+We can now add the entry for the plugin to the locations infoj entries. The entry must have the `"edit": true` flag for the host to accept the update.
 
 ```json
 {
   "type": "i_like",
-  "field": "likes"
+  "field": "likes",
+  "edit": true
 }
 ```
+
+The new count is calculated in the browser. A like may be lost if two users like the same location at the same time. The flag also allows a user to set any value for the field.
 
 The like button should now be available in the locations view.
 

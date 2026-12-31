@@ -68,51 +68,82 @@
       })
     });
 
-    const md = window.markdownit();
-
-    md.options.html = true;
+    const md = window.markdownit({ html: false });
 
     let current = null;
 
+    // The map is animated to the view of the story in focus.
     const myepic = [
-      "https://geolytix.github.io/public/epic/dennis.md",
-      "https://geolytix.github.io/public/epic/london.md",
-      "https://geolytix.github.io/public/epic/mexico.md",
-      "https://geolytix.github.io/public/epic/buenos_aires.md"
+      {
+        url: "https://geolytix.github.io/public/epic/dennis.md",
+        view: { center: [0, 0], zoom: 2, duration: 1000 }
+      },
+      {
+        url: "https://geolytix.github.io/public/epic/london.md",
+        view: { center: [-0.2416802, 51.5287718], zoom: 10, duration: 3000 }
+      },
+      {
+        url: "https://geolytix.github.io/public/epic/mexico.md",
+        view: { center: [-99.4238064, 19.390519], zoom: 10, duration: 3000 }
+      },
+      {
+        url: "https://geolytix.github.io/public/epic/buenos_aires.md",
+        view: { center: [-58.5033379, -34.6156625], zoom: 10, duration: 3000 }
+      }
     ];
+
+    const ratios = new Map();
+    const views = new Map();
+    const epic = [];
 
     const observer = new IntersectionObserver(
       (entries) => {
-        const stanza = entries[0].target;
+        entries.forEach((entry) => {
+          ratios.set(entry.target, entry.isIntersecting ? entry.intersectionRatio : 0);
+        });
 
-        if (!current) current = stanza;
+        let bestStanza = null;
+        let bestRatio = 0;
 
-        if (current === stanza) return;
+        for (const stanza of epic) {
+          const ratio = ratios.get(stanza) || 0;
+          if (ratio > bestRatio) {
+            bestRatio = ratio;
+            bestStanza = stanza;
+          }
+        }
 
-        const myscript = stanza.querySelector("script");
+        if (!bestStanza || bestStanza === current) return;
 
-        myscript && eval(myscript.textContent);
+        current = bestStanza;
 
-        current = stanza;
+        const { center, ...options } = views.get(bestStanza);
+
+        map.getView().animate({
+          center: ol.proj.fromLonLat(center),
+          ...options
+        });
       }, {
-        threshold: 0.7
+        threshold: [0, 0.25, 0.5, 0.7, 1.0]
       }
     );
 
-    const epic = [];
-
     (async () => {
-      for (let index = 0; index < myepic.length; index++) {
-        const response = await fetch(myepic[index]);
+      for (const { url, view } of myepic) {
+        const response = await fetch(url);
+        if (!response.ok) continue;
 
-        const content = await response.text();
+        // The stories contain scripts which must neither be executed nor shown.
+        const content = (await response.text()).replace(/<script[\s\S]*?<\/script>/gi, "");
 
         const stanza = document
           .getElementById("epic")
           .appendChild(document.createElement("div"));
 
+        // HTML in markdown is escaped by the html:false option.
         stanza.innerHTML = md.render(content);
 
+        views.set(stanza, view);
         epic.push(stanza);
       }
 
